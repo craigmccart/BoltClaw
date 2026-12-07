@@ -92,8 +92,8 @@ These are non-negotiable design constraints:
 3-container stack via docker-compose:
 
 - **Agent container** - hardened with read-only filesystem, bridge network only, tmpfs for writable dirs with uid=1000 ownership
-- **Ollama** - `ollama/ollama:latest`, local LLM on port 11434
-- **Dashboard** - built from `Dockerfile.dashboard`, serves UI on port 3000, includes git for GitHub URL scanning
+- **Ollama** - `ollama/ollama:latest`, local LLM on port 11434, published on loopback only
+- **Dashboard** - built from `Dockerfile.dashboard`, serves UI on port 3000 (loopback only), includes git for GitHub URL scanning. Runs as the `node` user (uid 1000) with `cap_drop: ALL` and `no-new-privileges`. Token and audit log live in `/home/node/.openclaw/`. Scan root is `BOLTCLAW_SCAN_ROOT=/test-skills`
 
 ## Phase 2 Note
 

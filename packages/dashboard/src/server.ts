@@ -78,9 +78,15 @@ async function resolveApiToken(): Promise<string> {
   return token;
 }
 
+// A token supplied through the environment is never printed: whoever set it
+// already knows it, and logs (docker logs, CI output) are easy to leak.
+const TOKEN_FROM_ENV = Boolean(process.env.BOLTCLAW_API_TOKEN);
 const API_TOKEN = await resolveApiToken();
-console.log(`BoltClaw API token: ${API_TOKEN}`);
-console.log(`  (also saved to ${TOKEN_FILE})`);
+if (TOKEN_FROM_ENV) {
+  console.log("BoltClaw API token supplied via BOLTCLAW_API_TOKEN (not printed).");
+} else {
+  console.log(`BoltClaw API token is stored in ${TOKEN_FILE}`);
+}
 
 /**
  * Constant-time token comparison to prevent timing attacks.
@@ -692,6 +698,10 @@ export { app };
 if (isEntryPoint) {
   app.listen(PORT, HOST, () => {
     console.log(`BoltClaw dashboard running on http://localhost:${PORT} (bound to ${HOST})`);
-    console.log(`  Authenticated URL: http://localhost:${PORT}?token=${API_TOKEN}`);
+    if (TOKEN_FROM_ENV) {
+      console.log(`  Open http://localhost:${PORT}?token=<your BOLTCLAW_API_TOKEN>`);
+    } else {
+      console.log(`  Authenticated URL: http://localhost:${PORT}?token=${API_TOKEN}`);
+    }
   });
 }

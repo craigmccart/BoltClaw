@@ -28,7 +28,8 @@ services:
     networks:
       - boltclaw-net
     ports:
-      - "11434:11434"
+      # Loopback only: Ollama has no authentication, so keep it off the network.
+      - "127.0.0.1:11434:11434"
 
   dashboard:
     build:
@@ -43,12 +44,23 @@ services:
       - ../test-skills:/test-skills:ro
     networks:
       - boltclaw-net
+    # The image runs as the unprivileged node user (uid 1000). Drop every
+    # Linux capability and stop anything gaining privileges via setuid.
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
     environment:
       - NODE_ENV=production
       - OPENCLAW_CONFIG_PATH=/config/openclaw.json
+      # Folder that local-path scans are allowed to read. Defaults to the
+      # bundled test skills. To scan your own skills, mount your skills folder
+      # into the container (read-only) and point this at it.
+      - BOLTCLAW_SCAN_ROOT=/test-skills
       # Optional. Leave unset and BoltClaw generates a random token and prints
-      # it in the container logs (docker logs boltclaw-dashboard). Set it to
-      # choose your own, which the Playwright tests need.
+      # an Authenticated URL in the container logs (docker logs
+      # boltclaw-dashboard). Set it to choose your own, which the Playwright
+      # tests need. A token you set here is never printed in the logs.
       - BOLTCLAW_API_TOKEN=${BOLTCLAW_API_TOKEN:-}
 
 networks:

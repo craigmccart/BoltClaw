@@ -14,9 +14,11 @@ test.describe("Skill Scanner", () => {
   });
 
   test("shows error for non-existent path", async ({ page }) => {
-    // Must be inside the allowed scan folder (default ~/.claude/skills),
-    // otherwise the path is rejected before existence is checked.
-    await page.locator("input[type='text']").fill("~/.claude/skills/boltclaw-e2e-does-not-exist");
+    // Must be inside the allowed scan folder, otherwise the path is rejected
+    // before existence is checked. docker-compose sets BOLTCLAW_SCAN_ROOT to
+    // /test-skills; set it here too if your server uses a different root.
+    const scanRoot = process.env.BOLTCLAW_SCAN_ROOT ?? "/test-skills";
+    await page.locator("input[type='text']").fill(`${scanRoot}/boltclaw-e2e-does-not-exist`);
     await page.getByRole("button", { name: "Scan", exact: true }).click();
     // Wait for the error banner to appear
     await expect(page.locator("text=Path does not exist")).toBeVisible({ timeout: 10_000 });

@@ -1,28 +1,51 @@
+# --- Build stage: full install (including dev tools) to compile everything ---
 FROM node:22-alpine AS builder
 WORKDIR /app
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 COPY packages/config-engine/package.json packages/config-engine/
 COPY packages/skill-scanner/package.json packages/skill-scanner/
 COPY packages/dashboard/package.json packages/dashboard/
 COPY packages/mcp-server/package.json packages/mcp-server/
-RUN npm install
+# npm ci installs exactly what package-lock.json says, nothing newer.
+RUN npm ci
 COPY packages/ packages/
 COPY tsconfig.json ./
 RUN npm run build
 
+# --- Production deps stage: only what the dashboard server needs at runtime ---
+FROM node:22-alpine AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY packages/config-engine/package.json packages/config-engine/
+COPY packages/skill-scanner/package.json packages/skill-scanner/
+COPY packages/dashboard/package.json packages/dashboard/
+COPY packages/mcp-server/package.json packages/mcp-server/
+# No dev dependencies (TypeScript, Vite, Playwright and so on) and nothing
+# from the MCP server package. The config-engine and skill-scanner workspace
+# packages are linked in because the dashboard depends on them.
+RUN npm ci --omit=dev --workspace=@boltclaw/dashboard
+
+# --- Final image ---
 FROM node:22-alpine
+# git is needed to clone GitHub URLs for scanning.
 RUN apk add --no-cache git
 WORKDIR /app
+# Everything under /app stays owned by root, so the server cannot modify
+# its own code. It only writes to /config, /tmp and its home directory.
 COPY --from=builder /app/packages/dashboard/dist ./dist
 COPY --from=builder /app/packages/config-engine/dist ./packages/config-engine/dist
 COPY --from=builder /app/packages/config-engine/package.json ./packages/config-engine/
 COPY --from=builder /app/packages/skill-scanner/dist ./packages/skill-scanner/dist
 COPY --from=builder /app/packages/skill-scanner/package.json ./packages/skill-scanner/
 COPY --from=builder /app/packages/dashboard/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 ENV NODE_ENV=production
 # The server binds to 127.0.0.1 by default. Inside a container it has to
 # listen on all interfaces for the published port to work.
 ENV HOST=0.0.0.0
+# Run as the unprivileged "node" user (uid 1000) that ships with the base
+# image, not root. Its home is /home/node, so the API token and audit log go
+# in /home/node/.openclaw/.
+USER node
 EXPOSE 3000
 CMD ["node", "dist/server/server.js"]
