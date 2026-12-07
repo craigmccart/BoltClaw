@@ -94,10 +94,10 @@ npm run dev   # Starts dashboard at localhost:5173, proxies API to :3000
 
 BoltClaw's API requires a shared-secret token to prevent other processes on your machine from reading or modifying your agent config.
 
-On first startup, BoltClaw generates a random token and saves it to `~/.openclaw/boltclaw-token`. The token is printed to the terminal and also embedded in a clickable URL:
+On first startup, BoltClaw generates a random token and saves it to `~/.openclaw/boltclaw-token` (in Docker, `/home/node/.openclaw/boltclaw-token` inside the container). It prints where the token is stored and a clickable URL with the token in it:
 
 ```
-BoltClaw API token: abc123...
+BoltClaw API token is stored in /home/node/.openclaw/boltclaw-token
   Authenticated URL: http://localhost:3000?token=abc123...
 ```
 
@@ -105,7 +105,7 @@ Click the authenticated URL to open the dashboard. The token is stripped from th
 
 The server never puts the token in a page it serves, and it listens on `127.0.0.1` only, so it cannot be reached from other machines. Set `HOST` to change the listen address (the Docker image sets `HOST=0.0.0.0` and docker-compose publishes the port on loopback only).
 
-To use a custom token, set the `BOLTCLAW_API_TOKEN` environment variable before starting BoltClaw.
+To use a custom token, set the `BOLTCLAW_API_TOKEN` environment variable before starting BoltClaw. A token you set yourself is never printed in the logs, so open `http://localhost:3000?token=` followed by your token.
 
 ## Project Structure
 
@@ -166,7 +166,7 @@ In PowerShell, set it once with `$env:BOLTCLAW_API_TOKEN = "e2e-local-token"` an
 
 ### Unit tests
 
-29 unit tests across two packages (dashboard API validation, token handling, and skill-scanner analysis engine). No containers needed:
+33 unit tests across two packages (dashboard API validation, symlink handling, token handling, and skill-scanner analysis engine). No containers needed:
 
 ```bash
 npm run test:unit
@@ -177,8 +177,12 @@ npm run test:unit
 3-container stack via docker-compose:
 
 - **Agent container** - hardened with read-only filesystem, bridge network only, tmpfs for writable directories with correct uid/gid ownership
-- **Ollama** - local LLM for testing without cloud dependencies
-- **BoltClaw Dashboard** - serves the UI and API, includes git for GitHub URL scanning
+- **Ollama** - local LLM for testing without cloud dependencies, published on `127.0.0.1:11434` only
+- **BoltClaw Dashboard** - serves the UI and API on `127.0.0.1:3000`, includes git for GitHub URL scanning. Runs as the non-root `node` user with all Linux capabilities dropped
+
+The dashboard can only scan local paths inside `BOLTCLAW_SCAN_ROOT`. docker-compose sets it to `/test-skills`, the bundled test skills mounted read-only. To scan your own skills, mount your skills folder into the container read-only and point `BOLTCLAW_SCAN_ROOT` at it.
+
+A running container writes `boltclaw.json` and `backups/` into `docker/openclaw-defaults/` and updates `openclaw.json` there. The first two are git-ignored. On a Linux host, that folder must be writable by uid 1000 (the container's `node` user), for example `sudo chown -R 1000:1000 docker/openclaw-defaults`. Docker Desktop on Windows and macOS handles this for you.
 
 ## Tech Stack
 

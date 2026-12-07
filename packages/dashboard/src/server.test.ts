@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 
 // SCAN_ROOT is resolved at module load from BOLTCLAW_SCAN_ROOT.
 // Set it to a known temp dir before importing validation so the
@@ -37,6 +38,99 @@ test("ScanRequestSchema accepts a valid path inside SCAN_ROOT", () => {
     path: join(tmpdir(), "my-skill"),
   });
   assert.equal(result.success, true);
+});
+
+// --- Symlink and junction handling in scan path validation ---
+//
+// These pass an explicit scan root so they don't depend on SCAN_ROOT, which is
+// fixed at module load. Directory links use type "junction", which Windows
+// allows without admin rights or Developer Mode. If link creation still fails,
+// the test is skipped rather than failed.
+
+const { validateLocalScanPath } = await import("./validation.js");
+
+function makeSandbox(): { root: string; outside: string; cleanup: () => void } {
+  const base = mkdtempSync(join(tmpdir(), "boltclaw-symlink-"));
+  const root = join(base, "root");
+  const outside = join(base, "outside");
+  mkdirSync(root);
+  mkdirSync(outside);
+  return { root, outside, cleanup: () => rmSync(base, { recursive: true, force: true }) };
+}
+
+function tryLink(target: string, linkPath: string): boolean {
+  try {
+    symlinkSync(target, linkPath, "junction");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("validateLocalScanPath rejects a link inside the scan root that points outside it", (t) => {
+  const { root, outside, cleanup } = makeSandbox();
+  try {
+    const link = join(root, "evil");
+    if (!tryLink(outside, link)) {
+      t.skip("could not create a directory link on this machine");
+      return;
+    }
+    const result = validateLocalScanPath(link, root);
+    assert.equal(result.ok, false);
+    assert.match((result as { ok: false; error: string }).error, /symbolic link/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("validateLocalScanPath rejects a dangling link inside the scan root", (t) => {
+  const { root, outside, cleanup } = makeSandbox();
+  try {
+    const target = join(outside, "not-there-yet");
+    mkdirSync(target);
+    const link = join(root, "dangling");
+    if (!tryLink(target, link)) {
+      t.skip("could not create a directory link on this machine");
+      return;
+    }
+    rmSync(target, { recursive: true });
+    const result = validateLocalScanPath(link, root);
+    assert.equal(result.ok, false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("validateLocalScanPath allows a link that stays inside the scan root", (t) => {
+  const { root, cleanup } = makeSandbox();
+  try {
+    const target = join(root, "real-skill");
+    mkdirSync(target);
+    const link = join(root, "alias");
+    if (!tryLink(target, link)) {
+      t.skip("could not create a directory link on this machine");
+      return;
+    }
+    const result = validateLocalScanPath(link, root);
+    assert.equal(result.ok, true);
+    // The scanner should get the real, checked location, not the link.
+    assert.equal((result as { ok: true; resolved: string }).resolved, realpathSync.native(target));
+  } finally {
+    cleanup();
+  }
+});
+
+test("validateLocalScanPath still accepts a normal folder inside the scan root", () => {
+  const { root, cleanup } = makeSandbox();
+  try {
+    const skill = join(root, "my-skill");
+    mkdirSync(skill);
+    const result = validateLocalScanPath(skill, root);
+    assert.equal(result.ok, true);
+    assert.equal((result as { ok: true; resolved: string }).resolved, realpathSync.native(skill));
+  } finally {
+    cleanup();
+  }
 });
 
 // --- GitHub clone safety flags ---

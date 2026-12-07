@@ -2,6 +2,50 @@
 
 All notable changes to BoltClaw are documented here.
 
+## [1.1.2] - 2026-12-07
+
+### Security hardening
+
+- **Scan paths are checked after following symlinks** - path checks used to look at the path as
+  typed. A symbolic link or Windows junction already inside the scan folder (for example one
+  shipped in a cloned skill repo) could point the scanner somewhere else, such as `~/.ssh`. The
+  dashboard now resolves the scan path to its real location and checks that again against the
+  scan folder and the blocked paths. Links that point outside, or at nothing, are refused, and
+  the scanner is given the checked real path.
+
+### Dependencies
+
+- Dependabot patch and minor updates: `actions/setup-node` 7.2.0, `codeql-action` 4.39.4,
+  `@playwright/test` 1.65.1, `express-rate-limit` 8.7.5, `@types/react` 19.3.3,
+  `autoprefixer` 10.7.0, `postcss` 8.5.34.
+
+### Docker hardening
+
+- **Supplied token kept out of the logs** - if you set `BOLTCLAW_API_TOKEN`, the dashboard now
+  says a token was supplied and prints the plain URL, not the token. If BoltClaw generates the
+  token itself, it still prints the Authenticated URL so you can open the dashboard, plus the
+  real path of the token file.
+- **Dashboard runs as a normal user** - the image now runs as the `node` user (uid 1000), not
+  root. The token and audit log live in `/home/node/.openclaw/`. The app code stays owned by
+  root, so the server cannot change it.
+- **Capabilities dropped** - the dashboard service drops all Linux capabilities and sets
+  `no-new-privileges`. GitHub URL scans (git) still work without adding any back.
+- **Ollama on loopback only** - Ollama has no login, so its port is now published on
+  `127.0.0.1` only, like the dashboard.
+- **Smaller image with no dev tools** - the build uses `npm ci` (exact versions from the lock
+  file), and the final image carries only the dashboard's production dependencies. Image size
+  went from 466 MB to 287 MB.
+- **Scan root matches the mount** - docker-compose sets `BOLTCLAW_SCAN_ROOT=/test-skills`, the
+  folder it mounts read-only. Point it at your own mounted skills folder to scan those instead.
+- **Runtime files ignored by git** - `boltclaw.json` and `backups/` written into
+  `docker/openclaw-defaults/` by a running container are now in `.gitignore`.
+
+### Tests
+
+- Four new unit tests cover links inside the scan folder. 33 unit tests in total.
+- The "non-existent path" E2E test now uses the Docker scan root (`/test-skills`, or
+  `BOLTCLAW_SCAN_ROOT` if set).
+
 ## [1.1.1] - 2026-11-18
 
 ### Security fix

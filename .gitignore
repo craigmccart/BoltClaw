@@ -9,7 +9,9 @@ dist
 test-results/
 playwright-report/
 *.tsbuildinfo
+# Written by the dashboard container into the /config bind mount
 docker/openclaw-defaults/backups/
+docker/openclaw-defaults/boltclaw.json
 c:tmp*
 
 # Local-only planning docs, not for public repo

@@ -27,6 +27,9 @@ export function TokenRequired() {
           Look in the terminal where BoltClaw is running and open the line that
           starts with <strong>Authenticated URL</strong>. If you are using
           Docker, run <code>docker logs boltclaw-dashboard</code> to see it.
+          If you set your own token with <code>BOLTCLAW_API_TOKEN</code>,
+          BoltClaw does not print it: add <code>?token=</code> followed by
+          your token to the address instead.
         </p>
         <p className="text-sm leading-relaxed" style={{ color: "#fca5a5" }}>
           You only need to do this once per browser tab.
