@@ -182,7 +182,7 @@ npm run test:unit
 
 The dashboard can only scan local paths inside `BOLTCLAW_SCAN_ROOT`. docker-compose sets it to `/test-skills`, the bundled test skills mounted read-only. To scan your own skills, mount your skills folder into the container read-only and point `BOLTCLAW_SCAN_ROOT` at it.
 
-A running container writes `boltclaw.json` and `backups/` into `docker/openclaw-defaults/` and updates `openclaw.json` there. The first two are git-ignored.
+A running container writes `boltclaw.json` and `backups/` into `docker/openclaw-defaults/` and updates `openclaw.json` there. The first two are git-ignored. On a Linux host, that folder must be writable by uid 1000 (the container's `node` user), for example `sudo chown -R 1000:1000 docker/openclaw-defaults`. Docker Desktop on Windows and macOS handles this for you.
 
 ## Tech Stack
 
