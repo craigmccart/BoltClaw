@@ -19,7 +19,7 @@ import { scanSkill } from "@boltclaw/skill-scanner";
 const server = new McpServer(
   {
     name: "boltclaw",
-    version: "0.1.0",
+    version: "1.1.2",
   },
   {
     capabilities: { logging: {} },

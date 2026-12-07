@@ -2,6 +2,28 @@
 
 All notable changes to BoltClaw are documented here.
 
+## [1.1.2] - 2026-12-07
+
+### Security hardening
+
+- **Scan paths are checked after following symlinks** - path checks used to look at the path as
+  typed. A symbolic link or Windows junction already inside the scan folder (for example one
+  shipped in a cloned skill repo) could point the scanner somewhere else, such as `~/.ssh`. The
+  dashboard now resolves the scan path to its real location and checks that again against the
+  scan folder and the blocked paths. Links that point outside, or at nothing, are refused, and
+  the scanner is given the checked real path.
+
+### Dependencies
+
+- Dependabot patch and minor updates: `actions/setup-node` 7.2.0, `codeql-action` 4.39.4,
+  `@playwright/test` 1.65.1, `express-rate-limit` 8.7.5, `@types/react` 19.3.3,
+  `autoprefixer` 10.7.0, `postcss` 8.5.34.
+- Docker: (pending)
+
+### Tests
+
+- Four new unit tests cover links inside the scan folder. 33 unit tests in total.
+
 ## [1.1.1] - 2026-11-18
 
 ### Security fix

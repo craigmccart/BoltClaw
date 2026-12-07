@@ -166,7 +166,7 @@ In PowerShell, set it once with `$env:BOLTCLAW_API_TOKEN = "e2e-local-token"` an
 
 ### Unit tests
 
-29 unit tests across two packages (dashboard API validation, token handling, and skill-scanner analysis engine). No containers needed:
+33 unit tests across two packages (dashboard API validation, symlink handling, token handling, and skill-scanner analysis engine). No containers needed:
 
 ```bash
 npm run test:unit

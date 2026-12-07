@@ -49,7 +49,7 @@ BoltClaw applies the following security measures to its own codebase:
 - **Input validation** - Zod schemas on all API request bodies
 - **Path traversal prevention** - scan paths validated against a configurable root directory, sensitive paths explicitly blocked
 - **Rate limiting** - per-client request limit on the whole server (600 requests a minute by default, override with `BOLTCLAW_RATE_LIMIT`), plus a concurrent scan limit to prevent resource exhaustion
-- **No symlink following** - the scanner skips symbolic links, so a skill cannot point the scanner at files outside its own directory
+- **No symlink following** - the scan path itself is resolved to its real location (following any symbolic links or Windows junctions) and re-checked against the scan root and blocked paths before scanning. Inside a skill, the scanner skips symbolic links and junctions, so a skill cannot point the scanner at files outside its own directory
 - **CSP headers** - Helmet with a restrictive Content Security Policy
 - **Automatic backups** - every config write creates a timestamped backup
 - **Audit logging** - all config reads, writes, restores, and scans are logged with timestamps
