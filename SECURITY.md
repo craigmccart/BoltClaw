@@ -24,9 +24,13 @@ BoltClaw runs `npm audit` before every release. The policy is:
 
 ## Current status
 
-Last audited: 2026-11-10
+Last audited: 2026-12-08
 
 ### Resolved in this audit
+
+`npm audit` flagged `cross-spawn` 7.0.6, pulled in by `@modelcontextprotocol/sdk`, for three Windows command and argument injection advisories (1 critical, 2 high: [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)). Fixed in 1.1.3 by updating the lock file to `cross-spawn` 7.1.2. No `overrides` entry was needed, as the SDK's declared range already allows the fixed version.
+
+### Previous audit (2026-11-10)
 
 `npm audit` reported 20 findings (1 critical, 12 high, 5 moderate, 2 low) after several months without dependency updates. 19 were resolved with non-breaking minor and patch bumps, first through a grouped Dependabot update and then `npm audit fix`.
 
@@ -36,7 +40,7 @@ Last audited: 2026-11-10
 
 ### Runtime dependency status
 
-Zero known vulnerabilities in runtime dependencies as of last audit date (`npm audit --omit=dev`). Runtime deps include: Express 5.3.0, Helmet 8.3.0, Multer 2.5.0, Zod 4.6.7, dotenv, @modelcontextprotocol/sdk.
+Zero known vulnerabilities in runtime dependencies as of the last audit date (`npm audit --omit=dev`), after the `cross-spawn` fix in 1.1.3. The only remaining finding is the deferred esbuild low above, which is dev-only. Runtime deps include: Express 5.3.0, Helmet 8.3.0, Multer 2.5.0, Zod 4.6.7, dotenv, @modelcontextprotocol/sdk.
 
 Dependabot now opens weekly update PRs, and CodeQL scans every push and pull request.
 
