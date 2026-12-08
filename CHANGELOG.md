@@ -2,6 +2,30 @@
 
 All notable changes to BoltClaw are documented here.
 
+## [1.1.3] - 2026-12-08
+
+### Security
+
+- **cross-spawn updated to 7.1.2** - `cross-spawn` comes in through the MCP SDK
+  (`@modelcontextprotocol/sdk`), and the lock file pinned 7.0.6. That version has three Windows
+  command and argument injection bugs, published as advisories in early December 2026:
+  - [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) (critical) -
+    command injection when spawning batch files
+  - [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh) (high) - argument
+    injection via backslashes before a double quote
+  - [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f) (high) - command
+    injection when the command is not a plain program name or path
+
+  7.1.1 fixes all three. 7.1.2 is the next patch release and also fixes running batch files
+  found on PATH. The SDK already allows this version (`^7.0.5`), so only the lock file changed.
+- **Low exposure** - BoltClaw's MCP server is the process that gets spawned (by Claude Code or
+  another MCP client). It does not spawn untrusted commands, and it does not load the SDK's
+  client code that uses `cross-spawn`. The `boltclaw` npm package does not bundle `cross-spawn`
+  or ship a lock file, so npm picks the version at install time. Installs made since 28 November
+  2026 should already have a fixed version. Older installs, including a cached `npx` copy, may still
+  hold 7.0.6, and reinstalling fixes that. The lock file fix matters most for this repo's own
+  development setup and Docker build.
+
 ## [1.1.2] - 2026-12-07
 
 ### Security hardening
