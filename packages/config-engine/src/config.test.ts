@@ -28,6 +28,10 @@ test("a gateway change preserves unrelated settings and ignores network preferen
   await writeFile(join(dir, "openclaw.json"), JSON.stringify(seed));
   const view = managedConfig(await readConfig(dir));
   assert.equal(JSON.stringify(view).includes("test-only"), false);
+  const invalid = structuredClone(view);
+  Reflect.set(invalid.boltclaw.security, "shell", "invalid");
+  await assert.rejects(writeConfig(invalid, dir));
+  assert.deepEqual(await listBackups(dir), []);
   const score = scoreConfig(view);
   view.boltclaw.security.network = "allow";
   view.boltclaw.security.shell = "allow";

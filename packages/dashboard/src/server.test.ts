@@ -2,7 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 
 // SCAN_ROOT is resolved at module load from BOLTCLAW_SCAN_ROOT.
 // Set it to a known temp dir before importing validation so the
@@ -55,7 +61,11 @@ function makeSandbox(): { root: string; outside: string; cleanup: () => void } {
   const outside = join(base, "outside");
   mkdirSync(root);
   mkdirSync(outside);
-  return { root, outside, cleanup: () => rmSync(base, { recursive: true, force: true }) };
+  return {
+    root,
+    outside,
+    cleanup: () => rmSync(base, { recursive: true, force: true }),
+  };
 }
 
 function tryLink(target: string, linkPath: string): boolean {
@@ -77,7 +87,10 @@ test("validateLocalScanPath rejects a link inside the scan root that points outs
     }
     const result = validateLocalScanPath(link, root);
     assert.equal(result.ok, false);
-    assert.match((result as { ok: false; error: string }).error, /symbolic link/);
+    assert.match(
+      (result as { ok: false; error: string }).error,
+      /symbolic link/,
+    );
   } finally {
     cleanup();
   }
@@ -114,7 +127,10 @@ test("validateLocalScanPath allows a link that stays inside the scan root", (t) 
     const result = validateLocalScanPath(link, root);
     assert.equal(result.ok, true);
     // The scanner should get the real, checked location, not the link.
-    assert.equal((result as { ok: true; resolved: string }).resolved, realpathSync.native(target));
+    assert.equal(
+      (result as { ok: true; resolved: string }).resolved,
+      realpathSync.native(target),
+    );
   } finally {
     cleanup();
   }
@@ -127,7 +143,10 @@ test("validateLocalScanPath still accepts a normal folder inside the scan root",
     mkdirSync(skill);
     const result = validateLocalScanPath(skill, root);
     assert.equal(result.ok, true);
-    assert.equal((result as { ok: true; resolved: string }).resolved, realpathSync.native(skill));
+    assert.equal(
+      (result as { ok: true; resolved: string }).resolved,
+      realpathSync.native(skill),
+    );
   } finally {
     cleanup();
   }
@@ -139,7 +158,9 @@ test("validateLocalScanPath still accepts a normal folder inside the scan root",
 // tests run offline and assert the exact flags we send to git. If any safety
 // flag is dropped, these tests fail.
 
-const { buildCloneArgs, CLONE_MAX_BYTES, CLONE_MAX_FILES } = await import("./server.js");
+const { buildCloneArgs, CLONE_MAX_BYTES, CLONE_MAX_FILES } = await import(
+  "./server.js"
+);
 
 test("buildCloneArgs uses shallow, single-branch, no-tags clone", () => {
   const args = buildCloneArgs("owner/repo", "main", "/tmp/x");
@@ -151,7 +172,10 @@ test("buildCloneArgs uses shallow, single-branch, no-tags clone", () => {
 
 test("buildCloneArgs applies server-side blob size filter", () => {
   const args = buildCloneArgs("owner/repo", "main", "/tmp/x");
-  assert.ok(args.includes("--filter=blob:limit=10m"), "blob size filter missing");
+  assert.ok(
+    args.includes("--filter=blob:limit=10m"),
+    "blob size filter missing",
+  );
 });
 
 test("buildCloneArgs disables redirect following", () => {
@@ -166,7 +190,10 @@ test("buildCloneArgs pins the requested branch and repo URL", () => {
   const args = buildCloneArgs("owner/repo", "feature-x", "/tmp/x");
   assert.ok(args.includes("--branch"), "--branch flag missing");
   assert.equal(args[args.indexOf("--branch") + 1], "feature-x");
-  assert.ok(args.includes("https://github.com/owner/repo.git"), "repo URL missing");
+  assert.ok(
+    args.includes("https://github.com/owner/repo.git"),
+    "repo URL missing",
+  );
   assert.equal(args[args.length - 1], "/tmp/x", "target dir must be last arg");
 });
 
@@ -201,7 +228,10 @@ test("unauthenticated pages never contain the API token", async () => {
       const res = await fetch(base + path);
       const body = await res.text();
       assert.ok(!body.includes(token), `${path} leaked the API token`);
-      assert.ok(!body.includes("__BOLTCLAW_TOKEN__="), `${path} still injects a token script`);
+      assert.ok(
+        !body.includes("__BOLTCLAW_TOKEN__="),
+        `${path} still injects a token script`,
+      );
     }
   });
 });
@@ -212,13 +242,34 @@ test("API rejects requests without a token and accepts the right one", async () 
     const anonymous = await fetch(`${base}/api/profiles`);
     assert.equal(anonymous.status, 401);
 
-    const wrong = await fetch(`${base}/api/profiles`, { headers: { "x-boltclaw-token": "nope" } });
+    const wrong = await fetch(`${base}/api/profiles`, {
+      headers: { "x-boltclaw-token": "nope" },
+    });
     assert.equal(wrong.status, 401);
 
-    const ok = await fetch(`${base}/api/profiles`, { headers: { "x-boltclaw-token": token } });
+    const ok = await fetch(`${base}/api/profiles`, {
+      headers: { "x-boltclaw-token": token },
+    });
     assert.equal(ok.status, 200);
 
     const health = await fetch(`${base}/api/health`);
     assert.equal(health.status, 200);
   });
+});
+
+test("only on-disk entries within the chosen directory become scan targets", async () => {
+  const { selectScanTarget } = await import("./validation.js");
+  const box = makeSandbox();
+  try {
+    const nested = join(box.root, "review");
+    mkdirSync(nested);
+    assert.equal(
+      await selectScanTarget(nested, box.root),
+      realpathSync.native(nested),
+    );
+    await assert.rejects(selectScanTarget(box.outside, box.root));
+    await assert.rejects(selectScanTarget(join(box.root, "missing"), box.root));
+  } finally {
+    box.cleanup();
+  }
 });

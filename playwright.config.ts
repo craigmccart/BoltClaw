@@ -22,7 +22,7 @@ export default defineConfig({
   use: {
     baseURL,
     browserName: "chromium",
-    channel: process.platform === "win32" ? "msedge" : undefined,
+    channel: process.env.BOLTCLAW_BROWSER ?? (process.platform === "win32" ? "msedge" : undefined),
     extraHTTPHeaders: { "x-boltclaw-token": token },
     screenshot: "only-on-failure",
   },

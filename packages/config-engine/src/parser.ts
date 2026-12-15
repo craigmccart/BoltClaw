@@ -167,6 +167,21 @@ export function managedConfig({
   };
 }
 
+// Both the HTTP and stdio adapters call the writer. Convert preferences to
+// known literals here so neither can introduce arbitrary sidecar keys or data.
+function preference(value: unknown) {
+  switch (value) {
+    case "allow":
+      return "allow" as const;
+    case "deny":
+      return "deny" as const;
+    case "ask":
+      return "ask" as const;
+    default:
+      throw new Error("Unknown advisory preference");
+  }
+}
+
 export async function writeConfig(
   combined: CombinedConfig,
   configDir = resolveConfigDir(),
@@ -175,9 +190,17 @@ export async function writeConfig(
   // JSON round-trip drops missing values, so absent fields are left alone.
   const patch = JSON.parse(JSON.stringify(managedConfig(combined).openclaw));
   const openclaw = deepMerge(current.openclaw, patch);
-  const boltclaw = deepMerge(current.boltclaw, {
-    security: combined.boltclaw.security,
-  });
+  const proposed = combined.boltclaw.security;
+  const boltclaw = {
+    ...current.boltclaw,
+    security: {
+      ...current.boltclaw.security,
+      shell: preference(proposed.shell),
+      filesystem: preference(proposed.filesystem),
+      network: preference(proposed.network),
+      browser: preference(proposed.browser),
+    },
+  };
   const output = applyBoltClawToOpenClaw({ openclaw, boltclaw });
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   await backupConfig(configDir);

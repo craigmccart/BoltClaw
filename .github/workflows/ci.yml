@@ -32,8 +32,7 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Test the isolated demo
+      - name: Test the isolated demo with the runner's Chrome
+        env:
+          BOLTCLAW_BROWSER: chrome
         run: npm test

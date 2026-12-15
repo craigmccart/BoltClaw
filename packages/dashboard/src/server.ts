@@ -6,7 +6,7 @@ import { scanSkill } from "@boltclaw/skill-scanner";
 import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm, readFile, writeFile, appendFile, truncate, readdir, stat } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
-import { join, resolve, dirname, sep } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import multer from "multer";
 import { rateLimit } from "express-rate-limit";
-import { ScanRequestSchema, validateLocalScanPath, SCAN_ROOT } from "./validation.js";
+import { ScanRequestSchema, selectScanTarget, SCAN_ROOT } from "./validation.js";
 
 const execFileAsync = promisify(execFile);
 const upload = multer({ dest: tmpdir() });
@@ -309,19 +309,13 @@ async function fetchGitHubSkill(url: string): Promise<{ tmpDir: string; scanPath
   }
 
   const scanPath = subPath ? join(tmpDir, subPath) : tmpDir;
-  // Prevent path traversal via ../ in the GitHub URL subpath
-  const resolvedScan = resolve(scanPath);
-  const resolvedTmp = resolve(tmpDir);
-  if (!resolvedScan.startsWith(resolvedTmp + sep) && resolvedScan !== resolvedTmp) {
+  try {
+    const target = await selectScanTarget(scanPath, tmpDir);
+    return { tmpDir, scanPath: target };
+  } catch {
     await rm(tmpDir, { recursive: true, force: true });
-    throw new Error("Invalid subpath: directory traversal not allowed");
+    throw new Error("Repository path is missing or outside the allowed folder.");
   }
-  if (!existsSync(scanPath) || !validateLocalScanPath(scanPath, tmpDir).ok) {
-    await rm(tmpDir, { recursive: true, force: true });
-    throw new Error(`Path not found in repository: ${subPath}`);
-  }
-
-  return { tmpDir, scanPath };
 }
 
 // Resolve config directory from env or default
@@ -487,21 +481,13 @@ app.post("/api/scan", async (req, res) => {
       return;
     }
   } else {
-    // Local path validation: enforce SCAN_ROOT, block sensitive patterns,
-    // and use the fully-resolved absolute path for the actual scan.
-    const check = validateLocalScanPath(skillPath);
-    if (!check.ok) {
+    try {
+      scanTarget = await selectScanTarget(skillPath);
+    } catch {
       activeScans--;
-      const errMsg = (check as { ok: false; error: string }).error;
-      res.status(400).json({ error: errMsg });
+      res.status(400).json({ error: "Path does not exist or cannot be scanned within the configured folder." });
       return;
     }
-    if (!existsSync(check.resolved)) {
-      activeScans--;
-      res.status(400).json({ error: `Path does not exist: ${skillPath}` });
-      return;
-    }
-    scanTarget = check.resolved;
   }
 
   try {
