@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  # A manual run on main tests authentication without publishing anything.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    with:
+      archive: true
+
+  npm:
+    name: Publish MCP server to npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install the trusted publishing CLI
+        run: npm install --global npm@11.21.3 --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcp-server
+
+      - name: Verify npm trusted publishing without uploading
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          # npm permits unauthenticated dry runs. Check the CLI actually exchanged
+          # an OIDC token. --force only bypasses the existing-version check here.
+          npm publish ./boltclaw-*.tgz --dry-run --force --access public --ignore-scripts \
+            --loglevel=verbose 2>"$RUNNER_TEMP/npm-check.log"
+          if ! grep -Fq 'oidc Successfully retrieved and set token' "$RUNNER_TEMP/npm-check.log"; then
+            echo "::error::npm did not authenticate via GitHub OIDC. Check the boltclaw trusted publisher."
+            exit 1
+          fi
+          echo "npm accepted the GitHub Actions identity. No package was published."
+
+      - name: Publish the tested tarball with provenance
+        if: github.event_name == 'push'
+        run: |
+          file="./boltclaw-${GITHUB_REF_NAME#v}.tgz"
+          npm publish "$file" --access public --provenance --ignore-scripts
+
+      - name: Verify registry integrity
+        if: github.event_name == 'push'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          expected="sha512-$(openssl dgst -sha512 -binary "boltclaw-$version.tgz" | openssl base64 -A)"
+          for delay in 0 5 10 20 30; do
+            sleep "$delay"
+            if [[ "$(npm view "boltclaw@$version" dist.integrity --prefer-online)" == "$expected" ]]; then
+              echo "The npm integrity hash matches the tested tarball."
+              exit 0
+            fi
+          done
+          echo "::error::Could not verify the published npm package."
+          exit 1
+
+  github:
+    name: Attach the tested tarball to the GitHub release
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mcp-server
+      - name: Create release for the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "boltclaw-${GITHUB_REF_NAME#v}.tgz" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "BoltClaw $GITHUB_REF_NAME"

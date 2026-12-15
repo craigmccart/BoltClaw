@@ -34,6 +34,27 @@ npm run test:unit    # unit tests, no containers needed
 npm test             # Playwright end-to-end tests, uses a temporary configuration
 ```
 
+## Release the MCP server
+
+Update the root and workspace versions, the lockfile, the server version in
+`packages/mcp-server/src/index.ts` and the changelog together. Merge into
+`main`, then push a stable tag such as `v1.2.1` at the merged commit.
+
+The [Release workflow](.github/workflows/release.yml) reruns CI and checks
+that the tag matches the package. It attaches the tested MCP server tarball
+to a GitHub release and publishes the same file to npm with provenance.
+The dashboard and private workspace root stay out of the npm package.
+A push to `main` alone does not publish.
+
+To test access, run **Release** manually on `main`. This always uses
+`npm publish --dry-run` and checks that npm accepted the GitHub identity.
+No tag, release or package version is created.
+
+The npm trusted publisher for `boltclaw` must match `craigmccart/BoltClaw`,
+`release.yml` and the GitHub environment `npm`, with direct publishing
+enabled. The environment allows `main` and tags matching `v*.*.*`.
+Only the npm job can request an OIDC token. No npm secret is required.
+
 ## Adding a scanner pattern
 
 This is the most useful contribution.
