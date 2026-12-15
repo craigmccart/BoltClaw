@@ -16,23 +16,22 @@ false-positive reports.
 ```bash
 git clone https://github.com/craigmccart/BoltClaw
 cd BoltClaw
-npm install
+npm ci
 npm run build
 npm run test:unit
 ```
 
-Node 22 or newer is required. Docker is only needed for the Playwright
-end-to-end tests and the agent container.
+Node 22 or newer is required. Docker is optional. The browser tests start their own demo. Use Edge on Windows or install Chromium with `npx playwright install chromium`.
 
 ## The gates
 
-These must pass before a PR can merge. CI runs the first two on every pull
+These must pass before a PR can merge. CI runs all three on every pull
 request.
 
 ```bash
 npm run build        # builds all four packages
 npm run test:unit    # unit tests, no containers needed
-npm test             # Playwright end-to-end tests, needs `npm run docker:up` first
+npm test             # Playwright end-to-end tests, uses a temporary configuration
 ```
 
 ## Adding a scanner pattern

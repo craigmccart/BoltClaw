@@ -16,78 +16,43 @@ export function scoreConfig(config: CombinedConfig): ScoreResult {
   let score = 100;
   const findings: Finding[] = [];
 
-  // --- BoltClaw security toggles ---
-  const permWeights: Record<string, number> = {
-    shell: 30,
-    filesystem: 20,
-    browser: 10,
-    network: 20,
-  };
-
-  for (const [key, weight] of Object.entries(permWeights)) {
-    const val = config.boltclaw.security[key as keyof typeof config.boltclaw.security];
-    if (val === "allow") {
-      score -= weight;
-      findings.push({
-        setting: `security.${key}`,
-        severity: weight >= 20 ? "danger" : "warning",
-        message: `${key} access is set to "allow" — the agent has unrestricted ${key} access.`,
-      });
-    } else if (val === "ask") {
-      score -= Math.floor(weight / 3);
-      findings.push({
-        setting: `security.${key}`,
-        severity: "caution",
-        message: `${key} access is set to "ask" — the agent will prompt before using ${key}.`,
-      });
-    }
-  }
-
   // --- Agent: sandbox mode ---
   const sandboxMode = config.openclaw.agents?.defaults?.sandbox?.mode;
-  if (sandboxMode === "off") {
+  if (!sandboxMode || sandboxMode === "off") {
     score -= 20;
     findings.push({
       setting: "agents.defaults.sandbox.mode",
       severity: "danger",
-      message: "Sandbox is disabled. Agents run without container isolation.",
+      message: "Default sandboxing is off or unspecified. Review session isolation.",
     });
   } else if (sandboxMode === "non-main") {
     score -= 7;
     findings.push({
       setting: "agents.defaults.sandbox.mode",
       severity: "caution",
-      message: "Only non-main agents are sandboxed. The main agent runs without isolation.",
+      message: "The main session is outside the default sandbox.",
     });
   }
 
   // --- Agent: gateway exposure ---
   const bind = config.openclaw.gateway?.bind;
-  if (bind && bind !== "loopback") {
+  if (!bind || bind !== "loopback") {
     score -= 15;
     findings.push({
       setting: "gateway.bind",
       severity: "danger",
-      message: `Gateway is bound to "${bind}". Anyone who can reach this machine can interact with the agent.`,
+      message: `Gateway binding is ${bind ?? "unspecified"}. Check which clients can reach it.`,
     });
   }
 
   // --- Agent: bundled skills ---
   const allowBundled = config.openclaw.skills?.allowBundled;
-  if (allowBundled && allowBundled.length > 0) {
+  if (!allowBundled || allowBundled.includes("*")) {
     score -= 5;
     findings.push({
-      setting: "skills.allowBundled",
-      severity: "caution",
-      message: allowBundled.includes("*")
-        ? "All bundled skills are enabled. Consider enabling only what you need."
-        : `${allowBundled.length} bundled skill(s) enabled.`,
+      setting: "skills.allowBundled", severity: "caution",
+      message: "Review the bundled skill list. No explicit set of named skills was selected.",
     });
-  }
-
-  // --- BoltClaw: messaging allowlist ---
-  if (config.boltclaw.messaging.allowlist.length === 0) {
-    // No allowlist is secure (no one can message)
   }
 
   score = Math.max(0, Math.min(100, score));

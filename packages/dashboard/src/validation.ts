@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { resolve, normalize, sep } from "node:path";
+import { join, relative, resolve, normalize, sep } from "node:path";
+import { readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { lstatSync, realpathSync } from "node:fs";
 
@@ -7,7 +8,7 @@ import { lstatSync, realpathSync } from "node:fs";
 // Override with the BOLTCLAW_SCAN_ROOT environment variable.
 // Resolved once at module load so later cwd changes cannot widen the allowed area.
 export const SCAN_ROOT = resolve(
-  process.env.BOLTCLAW_SCAN_ROOT ?? `${homedir()}/.claude/skills`
+  process.env.BOLTCLAW_SCAN_ROOT ?? `${homedir()}/.claude/skills`,
 );
 
 // Sensitive substrings that must never appear in a resolved scan path, even
@@ -41,7 +42,7 @@ export type ScanPathCheck =
  */
 export function validateLocalScanPath(
   input: string,
-  scanRoot: string = SCAN_ROOT
+  scanRoot: string = SCAN_ROOT,
 ): ScanPathCheck {
   if (input.includes("..")) {
     return { ok: false, error: "Path traversal not allowed" };
@@ -139,3 +140,29 @@ export const ScanRequestSchema = z.object({
       return validateLocalScanPath(p).ok;
     }, "Invalid path or URL"),
 });
+
+// Select actual entries under the trusted root. Only names returned by the
+// filesystem are used to build the scanner target. Recheck each component
+// after canonicalising it in case a directory changed during validation.
+export async function selectScanTarget(
+  input: string,
+  root = SCAN_ROOT,
+): Promise<string> {
+  const checked = validateLocalScanPath(input, root);
+  if (!checked.ok) throw new Error(checked.error);
+  const base = await realpath(root);
+  let current = base;
+  const parts = relative(base, checked.resolved);
+  if (!parts) return base;
+  for (const name of parts.split(sep)) {
+    const entries = await readdir(current, { withFileTypes: true });
+    const entry = entries.find((item) => item.name === name);
+    if (!entry || !(entry.isDirectory() || entry.isFile()))
+      throw new Error("Path does not exist or is not a regular file or folder");
+    const selected = join(current, entry.name);
+    if ((await realpath(selected)) !== selected)
+      throw new Error("Scan target changed");
+    current = selected;
+  }
+  return current;
+}

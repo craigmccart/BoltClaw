@@ -39,6 +39,9 @@ COPY --from=builder /app/packages/skill-scanner/dist ./packages/skill-scanner/di
 COPY --from=builder /app/packages/skill-scanner/package.json ./packages/skill-scanner/
 COPY --from=builder /app/packages/dashboard/package.json ./
 COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node docker/openclaw-defaults/openclaw.json /config/openclaw.json
+RUN chown node:node /config
+COPY test-skills /test-skills
 ENV NODE_ENV=production
 # The server binds to 127.0.0.1 by default. Inside a container it has to
 # listen on all interfaces for the published port to work.

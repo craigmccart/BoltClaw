@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { readFile, writeFile, copyFile, readdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
@@ -5,10 +7,9 @@ import {
   type CombinedConfig,
   type OpenClawConfig,
   type BoltClawConfig,
-  DEFAULT_OPENCLAW_CONFIG,
   DEFAULT_BOLTCLAW_CONFIG,
 } from "./schema.js";
-import { applyBoltClawToOpenClaw, inferBoltClawFromOpenClaw } from "./mapper.js";
+import { applyBoltClawToOpenClaw } from "./mapper.js";
 
 function resolveConfigDir(): string {
   if (process.env.OPENCLAW_CONFIG_PATH) {
@@ -28,7 +29,8 @@ function boltclawPath(configDir: string): string {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function deepMerge<T>(base: T, override: any): T {
-  if (typeof base !== "object" || base === null || Array.isArray(base)) return override ?? base;
+  if (typeof base !== "object" || base === null || Array.isArray(base))
+    return override ?? base;
   const result = { ...base } as Record<string, unknown>;
   const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   for (const key of Object.keys(override)) {
@@ -63,125 +65,169 @@ function isOldBoltClawFormat(parsed: Record<string, unknown>): boolean {
   );
 }
 
-/**
- * Migrate old BoltClaw format to the new split format.
- * Returns the BoltClaw sidecar config extracted from the old format.
- */
-function migrateOldFormat(parsed: Record<string, unknown>): {
-  openclaw: OpenClawConfig;
-  boltclaw: BoltClawConfig;
-} {
-  const old = parsed as {
-    security?: { shell?: string; filesystem?: string; browser?: string; network?: string };
-    messaging?: { allowlist?: string[] };
-    skills?: { allowBundled?: boolean; installed?: string[] };
-    tools?: { allowAll?: boolean; allowed?: string[] };
-    network?: { expose?: boolean; port?: number };
-  };
-
-  const boltclaw: BoltClawConfig = {
-    security: {
-      shell: (old.security?.shell as BoltClawConfig["security"]["shell"]) || "deny",
-      filesystem: (old.security?.filesystem as BoltClawConfig["security"]["filesystem"]) || "deny",
-      browser: (old.security?.browser as BoltClawConfig["security"]["browser"]) || "deny",
-      network: (old.security?.network as BoltClawConfig["security"]["network"]) || "deny",
-    },
-    messaging: {
-      allowlist: old.messaging?.allowlist || [],
-    },
-  };
-
-  const openclaw: OpenClawConfig = {
-    ...DEFAULT_OPENCLAW_CONFIG,
-    gateway: {
-      ...DEFAULT_OPENCLAW_CONFIG.gateway,
-      bind: boltclaw.security.network === "allow" ? "lan" : "loopback",
-      mode: boltclaw.security.network === "allow" ? "remote" : "local",
-    },
-    skills: {
-      allowBundled: old.skills?.allowBundled ? ["*"] : [],
-    },
-  };
-
-  return { openclaw, boltclaw };
+async function readObject(path: string): Promise<Record<string, unknown>> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw err;
+  }
+  const parsed = JSON.parse(text);
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") {
+    throw new Error("Expected a JSON configuration object");
+  }
+  return parsed;
 }
 
 export async function readConfig(
-  configDir: string = resolveConfigDir(),
+  configDir = resolveConfigDir(),
 ): Promise<CombinedConfig> {
-  // Read OpenClaw config
-  let openclaw: OpenClawConfig;
-  const ocPath = openclawPath(configDir);
+  return readPair(openclawPath(configDir), boltclawPath(configDir));
+}
 
-  try {
-    const raw = await readFile(ocPath, "utf-8");
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-
-    // Auto-detect and migrate old format
-    if (isOldBoltClawFormat(parsed)) {
-      const migrated = migrateOldFormat(parsed);
-      // Write both new files (back up old one first)
-      await backupFile(ocPath);
-      await writeFile(ocPath, JSON.stringify(migrated.openclaw, null, 2), "utf-8");
-      const scPath = boltclawPath(configDir);
-      await writeFile(scPath, JSON.stringify(migrated.boltclaw, null, 2), "utf-8");
-      return { openclaw: migrated.openclaw, boltclaw: migrated.boltclaw };
+async function readPair(
+  openPath: string,
+  sidecarPath: string,
+): Promise<CombinedConfig> {
+  const openclaw = (await readObject(openPath)) as OpenClawConfig;
+  // A read must never migrate or overwrite a user's original file.
+  if (isOldBoltClawFormat(openclaw))
+    throw new Error("Legacy config requires explicit migration");
+  for (const section of [
+    openclaw.gateway,
+    openclaw.agents,
+    openclaw.agents?.defaults,
+    openclaw.agents?.defaults?.sandbox,
+    openclaw.skills,
+  ]) {
+    if (
+      section !== undefined &&
+      (!section || typeof section !== "object" || Array.isArray(section))
+    ) {
+      throw new Error("Unsupported OpenClaw section");
     }
-
-    openclaw = deepMerge(DEFAULT_OPENCLAW_CONFIG, parsed);
-  } catch {
-    openclaw = { ...DEFAULT_OPENCLAW_CONFIG };
   }
-
-  // Read BoltClaw sidecar config
-  let boltclaw: BoltClawConfig;
-  const scPath = boltclawPath(configDir);
-
-  try {
-    const raw = await readFile(scPath, "utf-8");
-    const parsed = JSON.parse(raw);
-    boltclaw = deepMerge(DEFAULT_BOLTCLAW_CONFIG, parsed);
-  } catch {
-    // No sidecar yet — infer from OpenClaw config
-    const inferred = inferBoltClawFromOpenClaw(openclaw);
-    boltclaw = deepMerge(DEFAULT_BOLTCLAW_CONFIG, inferred);
+  const mode = openclaw.agents?.defaults?.sandbox?.mode;
+  const bind = openclaw.gateway?.bind;
+  if (
+    (mode !== undefined && !["off", "non-main", "all"].includes(mode)) ||
+    (bind !== undefined &&
+      !["auto", "lan", "loopback", "custom", "tailnet"].includes(bind))
+  ) {
+    throw new Error("Unsupported OpenClaw settings");
   }
-
+  const list = openclaw.skills?.allowBundled;
+  if (
+    list !== undefined &&
+    (!Array.isArray(list) || list.some((v) => typeof v !== "string"))
+  ) {
+    throw new Error("Invalid bundled skill list");
+  }
+  const boltclaw = deepMerge(
+    structuredClone(DEFAULT_BOLTCLAW_CONFIG),
+    await readObject(sidecarPath),
+  );
+  if (
+    !Array.isArray(boltclaw.messaging?.allowlist) ||
+    !["network", "filesystem", "shell", "browser"].every((key) =>
+      ["deny", "ask", "allow"].includes(
+        boltclaw.security?.[key as keyof typeof boltclaw.security],
+      ),
+    )
+  ) {
+    throw new Error("Invalid BoltClaw preferences");
+  }
   return { openclaw, boltclaw };
+}
+
+// Share only the three settings that BoltClaw manages. Other fields, especially
+// credentials and plugin configuration, stay on disk even during profile changes.
+export function managedConfig({
+  openclaw: oc,
+  boltclaw,
+}: CombinedConfig): CombinedConfig {
+  return {
+    openclaw: {
+      agents: {
+        defaults: { sandbox: { mode: oc.agents?.defaults?.sandbox?.mode } },
+      },
+      gateway: { bind: oc.gateway?.bind },
+      skills: { allowBundled: oc.skills?.allowBundled },
+    },
+    boltclaw: {
+      security: {
+        network: boltclaw.security.network,
+        shell: boltclaw.security.shell,
+        filesystem: boltclaw.security.filesystem,
+        browser: boltclaw.security.browser,
+      },
+      messaging: { allowlist: [] },
+    },
+  };
+}
+
+// Both the HTTP and stdio adapters call the writer. Convert preferences to
+// known literals here so neither can introduce arbitrary sidecar keys or data.
+function preference(value: unknown) {
+  switch (value) {
+    case "allow":
+      return "allow" as const;
+    case "deny":
+      return "deny" as const;
+    case "ask":
+      return "ask" as const;
+    default:
+      throw new Error("Unknown advisory preference");
+  }
 }
 
 export async function writeConfig(
   combined: CombinedConfig,
-  configDir: string = resolveConfigDir(),
-): Promise<void> {
-  const dir = configDir;
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-
-  const ocPath = openclawPath(dir);
-  const scPath = boltclawPath(dir);
-
-  // Back up both files
-  await backupFile(ocPath);
-  await backupFile(scPath);
-
-  // Apply BoltClaw mappings to OpenClaw config before writing
-  const openclawOut = applyBoltClawToOpenClaw(combined);
-
-  await writeFile(ocPath, JSON.stringify(openclawOut, null, 2), "utf-8");
-  await writeFile(scPath, JSON.stringify(combined.boltclaw, null, 2), "utf-8");
+  configDir = resolveConfigDir(),
+): Promise<CombinedConfig> {
+  const current = await readConfig(configDir);
+  // JSON round-trip drops missing values, so absent fields are left alone.
+  const patch = JSON.parse(JSON.stringify(managedConfig(combined).openclaw));
+  const openclaw = deepMerge(current.openclaw, patch);
+  const proposed = combined.boltclaw.security;
+  const boltclaw = {
+    ...current.boltclaw,
+    security: {
+      ...current.boltclaw.security,
+      shell: preference(proposed.shell),
+      filesystem: preference(proposed.filesystem),
+      network: preference(proposed.network),
+      browser: preference(proposed.browser),
+    },
+  };
+  const output = applyBoltClawToOpenClaw({ openclaw, boltclaw });
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  await backupConfig(configDir);
+  await writeFile(openclawPath(configDir), JSON.stringify(output, null, 2), {
+    mode: 0o600,
+  });
+  await writeFile(boltclawPath(configDir), JSON.stringify(boltclaw, null, 2), {
+    mode: 0o600,
+  });
+  const saved = await readConfig(configDir);
+  if (!isDeepStrictEqual(saved, { openclaw: output, boltclaw }))
+    throw new Error("Config verification failed");
+  return saved;
 }
 
-async function backupFile(filePath: string): Promise<string | null> {
+async function backupFile(
+  filePath: string,
+  timestamp: string,
+): Promise<string | null> {
   if (!existsSync(filePath)) return null;
   const dir = dirname(filePath);
   const backupDir = join(dir, "backups");
   if (!existsSync(backupDir)) {
-    mkdirSync(backupDir, { recursive: true });
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   }
   const basename = filePath.endsWith("boltclaw.json") ? "boltclaw" : "openclaw";
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+
   const backupPath = join(backupDir, `${basename}-${timestamp}.json`);
   await copyFile(filePath, backupPath);
   return backupPath;
@@ -190,8 +236,17 @@ async function backupFile(filePath: string): Promise<string | null> {
 export async function backupConfig(
   configDir: string = resolveConfigDir(),
 ): Promise<string | null> {
-  const ocBackup = await backupFile(openclawPath(configDir));
-  await backupFile(boltclawPath(configDir));
+  const id =
+    new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID();
+  const ocBackup = await backupFile(openclawPath(configDir), id);
+  const sidecar = await backupFile(boltclawPath(configDir), id);
+  if (ocBackup && !sidecar) {
+    await writeFile(
+      join(configDir, "backups", "boltclaw-" + id + ".json"),
+      "{}",
+      { mode: 0o600 },
+    );
+  }
   return ocBackup;
 }
 
@@ -203,7 +258,11 @@ export async function restoreConfig(
   if (!/^openclaw-[\w-]+\.json$/.test(backupFilename)) {
     throw new Error("Invalid backup filename");
   }
-  if (backupFilename.includes("..") || backupFilename.includes("/") || backupFilename.includes("\\")) {
+  if (
+    backupFilename.includes("..") ||
+    backupFilename.includes("/") ||
+    backupFilename.includes("\\")
+  ) {
     throw new Error("Invalid backup filename");
   }
   const backupDir = join(configDir, "backups");
@@ -212,18 +271,26 @@ export async function restoreConfig(
     throw new Error(`Backup not found: ${backupFilename}`);
   }
 
+  const matchingPath = join(
+    backupDir,
+    backupFilename.replace("openclaw-", "boltclaw-"),
+  );
+  const hasPair = existsSync(matchingPath);
+  // Older releases did not always pair timestamps. Preserve the current
+  // preferences in that case. Validate both inputs before changing either.
+  const expected = await readPair(
+    backupPath,
+    hasPair ? matchingPath : boltclawPath(configDir),
+  );
   // Back up current files first (so restore is reversible)
   await backupConfig(configDir);
 
   // Restore OpenClaw config
   await copyFile(backupPath, openclawPath(configDir));
 
-  // Try to restore matching BoltClaw backup
-  const boltclawBackup = backupFilename.replace("openclaw-", "boltclaw-");
-  const boltclawBackupPath = join(backupDir, boltclawBackup);
-  if (existsSync(boltclawBackupPath)) {
-    await copyFile(boltclawBackupPath, boltclawPath(configDir));
-  }
+  if (hasPair) await copyFile(matchingPath, boltclawPath(configDir));
+  if (!isDeepStrictEqual(await readConfig(configDir), expected))
+    throw new Error("Restore verification failed");
 }
 
 export async function listBackups(

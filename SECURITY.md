@@ -24,9 +24,9 @@ BoltClaw runs `npm audit` before every release. The policy is:
 
 ## Current status
 
-Last audited: 2026-12-08
+Last audited: 2026-12-15
 
-### Resolved in this audit
+### Resolved on 8 December 2026
 
 `npm audit` flagged `cross-spawn` 7.0.6, pulled in by `@modelcontextprotocol/sdk`, for three Windows command and argument injection advisories (1 critical, 2 high: [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)). Fixed in 1.1.3 by updating the lock file to `cross-spawn` 7.1.2. No `overrides` entry was needed, as the SDK's declared range already allows the fixed version.
 
@@ -53,10 +53,10 @@ BoltClaw applies the following security measures to its own codebase:
 - **Token not logged when supplied** - a token set through `BOLTCLAW_API_TOKEN` is never printed. Only a token BoltClaw generates itself is shown, in the Authenticated URL, so you can open the dashboard
 - **Non-root container** - the dashboard image runs as the unprivileged `node` user (uid 1000), and its application files are owned by root so the server cannot modify them
 - **Dropped capabilities** - docker-compose drops all Linux capabilities from the dashboard container and sets `no-new-privileges`
-- **Input validation** - Zod schemas on all API request bodies
+- **Input validation** - Zod checks for configuration and scan inputs
 - **Path traversal prevention** - scan paths validated against a configurable root directory, sensitive paths explicitly blocked
 - **Rate limiting** - per-client request limit on the whole server (600 requests a minute by default, override with `BOLTCLAW_RATE_LIMIT`), plus a concurrent scan limit to prevent resource exhaustion
 - **No symlink following** - the scan path itself is resolved to its real location (following any symbolic links or Windows junctions) and re-checked against the scan root and blocked paths before scanning. Inside a skill, the scanner skips symbolic links and junctions, so a skill cannot point the scanner at files outside its own directory
 - **CSP headers** - Helmet with a restrictive Content Security Policy
 - **Automatic backups** - every config write creates a timestamped backup
-- **Audit logging** - all config reads, writes, restores, and scans are logged with timestamps
+- **Audit logging** - the dashboard records successful configuration writes, restores and scans locally with timestamps

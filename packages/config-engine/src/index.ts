@@ -16,6 +16,7 @@ export {
 } from "./schema.js";
 
 export {
+  managedConfig,
   readConfig,
   writeConfig,
   backupConfig,
@@ -29,7 +30,6 @@ export { PROFILES, type SecurityProfile } from "./profiles.js";
 
 export {
   applyBoltClawToOpenClaw,
-  inferBoltClawFromOpenClaw,
   sandboxModeToLabel,
   sandboxModeSeverity,
 } from "./mapper.js";

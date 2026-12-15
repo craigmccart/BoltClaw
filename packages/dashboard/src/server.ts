@@ -1,12 +1,12 @@
 import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
-import { readConfig, writeConfig, listBackups, restoreConfig, scoreConfig, PROFILES } from "@boltclaw/config-engine";
-import { scanSkill } from "@boltclaw/skill-scanner";
+import { managedConfig, readConfig, writeConfig, listBackups, restoreConfig, scoreConfig, PROFILES } from "@boltclaw/config-engine";
+import { scanSkill, scanUpload, MAX_FILE_SIZE } from "@boltclaw/skill-scanner";
 import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm, readFile, writeFile, appendFile, truncate, readdir, stat } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
-import { join, resolve, dirname, sep } from "node:path";
+import { join, resolve, dirname } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -14,19 +14,22 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import multer from "multer";
 import { rateLimit } from "express-rate-limit";
-import { ScanRequestSchema, validateLocalScanPath, SCAN_ROOT } from "./validation.js";
+import { ScanRequestSchema, selectScanTarget, SCAN_ROOT } from "./validation.js";
 
 const execFileAsync = promisify(execFile);
-const upload = multer({ dest: tmpdir() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 0 },
+}).single("file");
 
 const app = express();
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
-      fontSrc: ["'self'", "https://fonts.gstatic.com"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      fontSrc: ["'self'"],
       imgSrc: ["'self'", "data:", "blob:"],
       connectSrc: ["'self'"],
     },
@@ -51,7 +54,7 @@ const PORT = parseInt(process.env.PORT || "3000", 10);
 
 // --- API Token Authentication ---
 
-const TOKEN_DIR = join(homedir(), ".openclaw");
+const TOKEN_DIR = process.env.BOLTCLAW_STATE_DIR || join(homedir(), ".openclaw");
 const TOKEN_FILE = join(TOKEN_DIR, "boltclaw-token");
 
 async function resolveApiToken(): Promise<string> {
@@ -134,7 +137,7 @@ interface AuditEvent {
   details?: Record<string, unknown>;
 }
 
-const AUDIT_FILE = join(homedir(), ".openclaw", "boltclaw-audit.jsonl");
+const AUDIT_FILE = join(TOKEN_DIR, "boltclaw-audit.jsonl");
 const auditLog: AuditEvent[] = [];
 const MAX_AUDIT_EVENTS = 500;
 
@@ -309,19 +312,13 @@ async function fetchGitHubSkill(url: string): Promise<{ tmpDir: string; scanPath
   }
 
   const scanPath = subPath ? join(tmpDir, subPath) : tmpDir;
-  // Prevent path traversal via ../ in the GitHub URL subpath
-  const resolvedScan = resolve(scanPath);
-  const resolvedTmp = resolve(tmpDir);
-  if (!resolvedScan.startsWith(resolvedTmp + sep) && resolvedScan !== resolvedTmp) {
+  try {
+    const target = await selectScanTarget(scanPath, tmpDir);
+    return { tmpDir, scanPath: target };
+  } catch {
     await rm(tmpDir, { recursive: true, force: true });
-    throw new Error("Invalid subpath: directory traversal not allowed");
+    throw new Error("Repository path is missing or outside the allowed folder.");
   }
-  if (!existsSync(scanPath)) {
-    await rm(tmpDir, { recursive: true, force: true });
-    throw new Error(`Path not found in repository: ${subPath}`);
-  }
-
-  return { tmpDir, scanPath };
 }
 
 // Resolve config directory from env or default
@@ -332,55 +329,23 @@ const CONFIG_DIR = process.env.OPENCLAW_CONFIG_PATH
 // Attempt to resolve where skills live
 const SKILLS_DIR = process.env.CLAUDE_SKILLS_DIR || join(homedir(), ".claude", "skills");
 
-// Discover Claude Code skills directory
-async function findBundledSkillsDir(): Promise<string | null> {
-  const envSkillsDir = process.env.CLAUDE_SKILLS_DIR;
-  if (envSkillsDir && existsSync(envSkillsDir)) return envSkillsDir;
-  return null;
-}
-
+const SAMPLE_DIR = process.env.BOLTCLAW_SAMPLE_DIR || resolve(import.meta.dirname,
+  import.meta.dirname.endsWith("src") ? "../../../test-skills" : "../../../../test-skills");
+const DEMO = process.env.BOLTCLAW_DEMO === "1";
 
 // --- Zod Schemas ---
 
 const PermissionLevelSchema = z.enum(["deny", "ask", "allow"]);
 const SandboxModeSchema = z.enum(["off", "non-main", "all"]);
-const GatewayModeSchema = z.enum(["local", "remote"]);
 const GatewayBindSchema = z.enum(["auto", "lan", "loopback", "custom", "tailnet"]);
-
 const CombinedConfigSchema = z.object({
   openclaw: z.object({
-    meta: z.object({
-      lastTouchedVersion: z.string().optional(),
-      lastTouchedAt: z.string().optional(),
-    }).optional(),
-    agents: z.object({
-      defaults: z.object({
-        sandbox: z.object({
-          mode: SandboxModeSchema.optional(),
-        }).optional(),
-        memorySearch: z.object({
-          enabled: z.boolean().optional(),
-        }).optional(),
-      }).optional(),
-    }).optional(),
-    commands: z.object({
-      native: z.string().optional(),
-      nativeSkills: z.string().optional(),
-      restart: z.boolean().optional(),
-      ownerDisplay: z.string().optional(),
-    }).optional(),
-    gateway: z.object({
-      mode: GatewayModeSchema.optional(),
-      bind: GatewayBindSchema.optional(),
-      port: z.number().int().min(1).max(65535).optional(),
-      auth: z.object({
-        token: z.string().optional(),
-      }).optional(),
-    }).optional(),
-    skills: z.object({
-      allowBundled: z.array(z.string()).optional(),
-    }).optional(),
-  }).passthrough(), // Allow unknown keys OpenClaw may have
+    agents: z.object({ defaults: z.object({
+      sandbox: z.object({ mode: SandboxModeSchema.optional() }).optional(),
+    }).optional() }).optional(),
+    gateway: z.object({ bind: GatewayBindSchema.optional() }).optional(),
+    skills: z.object({ allowBundled: z.array(z.string()).optional() }).optional(),
+  }),
   boltclaw: z.object({
     security: z.object({
       shell: PermissionLevelSchema,
@@ -388,9 +353,7 @@ const CombinedConfigSchema = z.object({
       browser: PermissionLevelSchema,
       network: PermissionLevelSchema,
     }),
-    messaging: z.object({
-      allowlist: z.array(z.string()),
-    }),
+    messaging: z.object({ allowlist: z.array(z.string()) }),
   }),
 });
 
@@ -410,10 +373,9 @@ app.get("/api/config", async (_req, res) => {
   try {
     const config = await readConfig(CONFIG_DIR);
     const score = scoreConfig(config);
-    logEvent("config_read", "info", "Configuration loaded");
-    res.json({ config, score });
+    res.json({ config: managedConfig(config), score, demo: DEMO, scanRoot: SCAN_ROOT });
   } catch (err) {
-    console.error("Failed to read config:", err);
+    console.error("OpenClaw config could not be read. Check JSON and permissions.");
     res.status(500).json({ error: "Failed to read config" });
   }
 });
@@ -425,12 +387,12 @@ app.post("/api/config", async (req, res) => {
     return;
   }
   try {
-    await writeConfig(parsed.data, CONFIG_DIR);
-    const score = scoreConfig(parsed.data);
+    const saved = await writeConfig(parsed.data, CONFIG_DIR);
+    const score = scoreConfig(saved);
     logEvent("config_write", "warning", "Configuration updated", { keys: Object.keys(parsed.data.boltclaw.security) });
-    res.json({ success: true, score });
+    res.json({ success: true, config: managedConfig(saved), score });
   } catch (err) {
-    console.error("Failed to write config:", err);
+    console.error("Failed to write config.");
     res.status(500).json({ error: "Failed to write config" });
   }
 });
@@ -466,7 +428,7 @@ app.post("/api/config/restore", async (req, res) => {
     const config = await readConfig(CONFIG_DIR);
     const score = scoreConfig(config);
     logEvent("config_restore", "warning", "Config restored from backup", { filename: parsed.data.filename });
-    res.json({ success: true, config, score });
+    res.json({ success: true, config: managedConfig(config), score });
   } catch (err) {
     console.error("Restore failed:", err);
     res.status(500).json({ error: "Restore failed" });
@@ -475,6 +437,22 @@ app.post("/api/config/restore", async (req, res) => {
 
 app.get("/api/profiles", (_req, res) => {
   res.json({ profiles: PROFILES });
+});
+
+// Fixed fixtures are read as text. No caller-supplied path is resolved here.
+app.post("/api/scan/sample", async (req, res) => {
+  const parsed = z.enum(["clean","review"]).safeParse(req.body?.sample);
+  if(!parsed.success){res.status(400).json({error:"Choose a bundled sample."});return;}
+  const sample = parsed.data === "clean" ? "notes" : "release-helper";
+  try {
+    const result = await scanSkill(join(SAMPLE_DIR, sample));
+    result.skillPath = sample + " (sample)";
+    logEvent("scan", result.matches.length ? "danger" : "info", "Sample scan · " + sample,
+      { matches: result.matches.length, status: result.status });
+    res.json(result);
+  } catch {
+    res.status(500).json({error: "Sample unavailable. Check the bundled test-skills directory."});
+  }
 });
 
 app.post("/api/scan", async (req, res) => {
@@ -506,21 +484,13 @@ app.post("/api/scan", async (req, res) => {
       return;
     }
   } else {
-    // Local path validation: enforce SCAN_ROOT, block sensitive patterns,
-    // and use the fully-resolved absolute path for the actual scan.
-    const check = validateLocalScanPath(skillPath);
-    if (!check.ok) {
+    try {
+      scanTarget = await selectScanTarget(skillPath);
+    } catch {
       activeScans--;
-      const errMsg = (check as { ok: false; error: string }).error;
-      res.status(400).json({ error: errMsg });
+      res.status(400).json({ error: "Path does not exist or cannot be scanned within the configured folder." });
       return;
     }
-    if (!existsSync(check.resolved)) {
-      activeScans--;
-      res.status(400).json({ error: `Path does not exist: ${skillPath}` });
-      return;
-    }
-    scanTarget = check.resolved;
   }
 
   try {
@@ -542,31 +512,32 @@ app.post("/api/scan", async (req, res) => {
   }
 });
 
-app.post("/api/scan/upload", upload.single("file"), async (req, res) => {
-  if (!req.file) {
-    res.status(400).json({ error: "No file uploaded" });
-    return;
-  }
-  
+app.post("/api/scan/upload", (req, res) => {
   if (activeScans >= MAX_CONCURRENT_SCANS) {
-    rm(req.file.path, { force: true }).catch(() => {});
     res.status(429).json({ error: "Too many scans in progress" });
     return;
   }
   activeScans++;
-  
-  try {
-    const result = await scanSkill(req.file.path, req.file.originalname);
-    result.skillPath = req.file.originalname;
-    logEvent("scan", result.riskLevel === "danger" ? "danger" : "info", `Uploaded file scanned: ${req.file.originalname} - ${result.riskLevel}`);
-    res.json(result);
-  } catch (err) {
-    console.error("Upload scan failed:", err);
-    res.status(500).json({ error: "Scan failed" });
-  } finally {
-    activeScans--;
-    rm(req.file.path, { force: true }).catch(() => {});
-  }
+  upload(req, res, (err) => {
+    try {
+      if (err?.code === "LIMIT_FILE_SIZE") {
+        res.status(413).json({ error: "File exceeds the 2 MiB upload limit." });
+        return;
+      }
+      if (err || !req.file) {
+        res.status(400).json({ error: "Upload one file at a time." });
+        return;
+      }
+      const result = scanUpload(req.file.originalname, req.file.buffer);
+      logEvent("scan", result.riskLevel === "danger" ? "danger" : "info",
+        `Uploaded file scanned: ${result.skillPath} - ${result.status}`);
+      res.json(result);
+    } catch {
+      res.status(500).json({error:"Upload scan failed"});
+    } finally {
+      activeScans--;
+    }
+  });
 });
 
 app.get("/api/scan/audit", async (_req, res) => {
@@ -575,16 +546,7 @@ app.get("/api/scan/audit", async (_req, res) => {
     return;
   }
 
-  // Collect directories to scan: user-installed + bundled
-  const dirsToScan: Array<{ root: string; source: "installed" | "bundled" }> = [];
-  if (SKILLS_DIR && existsSync(SKILLS_DIR)) {
-    dirsToScan.push({ root: SKILLS_DIR, source: "installed" });
-  }
-  const bundledDir = await findBundledSkillsDir();
-  if (bundledDir) {
-    dirsToScan.push({ root: bundledDir, source: "bundled" });
-  }
-
+  const dirsToScan = existsSync(SKILLS_DIR) ? [{ root: SKILLS_DIR, source: DEMO ? "sample" : "installed" }] : [];
   if (dirsToScan.length === 0) {
     res.status(404).json({ error: "No skills directories found. Ensure Claude Code is installed or set CLAUDE_SKILLS_DIR." });
     return;
@@ -624,9 +586,9 @@ app.get("/api/scan/audit", async (_req, res) => {
     const riskOrder = { danger: 3, warning: 2, caution: 1, safe: 0 };
     allResults.sort((a, b) => (riskOrder[b.riskLevel] ?? 0) - (riskOrder[a.riskLevel] ?? 0));
 
-    const skipped = totalDirs - totalScanned;
+    const skipped = totalDirs - allResults.length;
     logEvent("scan", "info", `Audited ${allResults.length} skills${skipped > 0 ? ` (${skipped} skipped)` : ""}`);
-    res.json({ results: allResults, total: totalDirs, scanned: totalScanned });
+    res.json({ results: allResults, total: totalDirs, scanned: allResults.length, skipped });
   } catch (err) {
     console.error("Audit failed:", err);
     res.status(500).json({ error: "Audit failed" });
@@ -695,7 +657,7 @@ const HOST = process.env.HOST || "127.0.0.1";
 
 export { app };
 
-if (isEntryPoint) {
+export function start() {
   app.listen(PORT, HOST, () => {
     console.log(`BoltClaw dashboard running on http://localhost:${PORT} (bound to ${HOST})`);
     if (TOKEN_FROM_ENV) {
@@ -705,3 +667,5 @@ if (isEntryPoint) {
     }
   });
 }
+
+if (isEntryPoint) start();

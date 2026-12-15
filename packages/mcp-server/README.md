@@ -1,173 +1,22 @@
-# BoltClaw
+# BoltClaw MCP server
 
-Security control panel for OpenClaw, NanoClaw, and NemoClaw AI agents - delivered as an MCP server.
+Review local skill source and inspect OpenClaw configuration from an MCP client. This package contains the stdio server. For the dashboard and interactive demo, use the [repository](https://github.com/craigmccart/BoltClaw).
 
-BoltClaw hardens your agent config, scans skills for threats before installation, and gives you visibility into what your AI agent can access. No cloud dependencies.
+## Run a reviewed build
 
-## Setup
-
-Requires Node.js 22+.
-
-### Claude Code
-
-```bash
-claude mcp add-json boltclaw '{"type":"stdio","command":"npx","args":["-y","boltclaw"]}'
-```
-
-### Claude Desktop
-
-Add to your config file:
-- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "boltclaw": {
-      "command": "npx",
-      "args": ["-y", "boltclaw"]
-    }
-  }
-}
-```
-
-### Cursor
-
-Add to `~/.cursor/mcp.json`:
-
-```json
-{
-  "servers": {
-    "boltclaw": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "boltclaw"]
-    }
-  }
-}
-```
-
-### Windsurf
-
-Add to `~/.codeium/windsurf/mcp_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "boltclaw": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "boltclaw"]
-    }
-  }
-}
-```
-
-### VS Code (Copilot)
-
-Add to your VS Code MCP settings:
-
-```json
-{
-  "servers": {
-    "boltclaw": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "boltclaw"]
-    }
-  }
-}
-```
-
-### Codex CLI / IDE
-
-Add to `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.boltclaw]
-command = "npx"
-args = ["-y", "boltclaw"]
-```
-
-### Gemini CLI
-
-Add to `~/.gemini/settings.json`:
-
-```json
-{
-  "mcpServers": {
-    "boltclaw": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "boltclaw"]
-    }
-  }
-}
-```
-
-### Run directly
-
-```bash
-npx boltclaw
-```
+With Node.js 22 or newer, run `npm ci` and `npm run build` in the repository root. Set your client's stdio command to `node` and pass the absolute path to `packages/mcp-server/dist/index.js` as its argument.
 
 ## Tools
 
-BoltClaw exposes 7 MCP tools:
+| Tool | Purpose |
+|---|---|
+| `scan_skill` | Read a local file or directory. Report pattern matches, line numbers and scan coverage. |
+| `scan_installed_skills` | Check installed Claude Code skill directories or a supplied folder. |
+| `get_security_config` | Review OpenClaw settings on disk and separate BoltClaw preferences. |
+| `set_security_config` | Update the OpenClaw default sandbox mode or gateway binding and record advisory preferences. |
+| `apply_security_profile` | Apply a preset to managed fields and keep unrelated settings. |
+| `list_backups`, `restore_backup` | List and restore previous configurations. |
 
-### `scan_skill`
+Configuration tools default to `~/.openclaw`. Supply `configDir` to test with a separate directory. BoltClaw preferences do not enforce shell, filesystem, network or browser permissions. A scan reads text without running the skill. No matches does not guarantee safety.
 
-Scan a skill for security threats before installation. Checks for 15 threat patterns across 6 categories: exfiltration, injection, obfuscation, permissions, filesystem, and execution. Each finding includes a plain-English explanation of why it matters.
-
-### `scan_installed_skills`
-
-Audit all skills currently installed in OpenClaw, both bundled and user-installed. Auto-detects skill directories. Use this to check what's already running, not just new skills.
-
-### `get_security_config`
-
-Read your current OpenClaw + BoltClaw configuration. Returns the security score (A-F grade), permission levels, sandbox mode, gateway binding, and any findings.
-
-### `set_security_config`
-
-Update specific security settings. Supports shell, filesystem, browser, and network permission levels, agent sandbox mode, and gateway bind address. Automatically backs up your config before writing.
-
-### `apply_security_profile`
-
-Apply a pre-built security profile in one step:
-
-- **Lockdown** - maximum security, all permissions denied
-- **Balanced** - sensible defaults for most users
-- **Developer** - permissive settings for dev work
-- **Migrate** - minimal config for NanoClaw migration
-
-### `list_backups`
-
-List all available config backups. BoltClaw creates automatic backups before every config change.
-
-### `restore_backup`
-
-Restore your config from any backup. The current config is backed up first, so restores are always reversible.
-
-## How It Works
-
-BoltClaw manages two files:
-
-- `openclaw.json` - your real OpenClaw config (validated against the official schema)
-- `boltclaw.json` - a sidecar file for BoltClaw-specific settings like permission levels and messaging allowlists
-
-Every config change creates an automatic backup. All changes are reversible.
-
-## Supported Platforms
-
-- **OpenClaw** - config hardening, skill scanning, permission management
-- **NanoClaw** - skill scanning (same SKILL.md format), config management
-- **NemoClaw** - complements NemoClaw's runtime sandboxing with config hardening and skill scanning
-
-## Links
-
-- [GitHub](https://github.com/craigmccart/BoltClaw)
-- [Dashboard](https://github.com/craigmccart/BoltClaw/tree/main/packages/dashboard) - web UI with setup wizard, permission grid, and audit log
-
-## Licence
-
-MIT
+This server runs with the permissions of its local process. Only connect trusted clients. Review tool requests before permitting file access or configuration changes. Matching source lines and paths are returned to the client and may reach its model provider.

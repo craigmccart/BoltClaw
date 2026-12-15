@@ -14,8 +14,7 @@ export const PROFILES: SecurityProfile[] = [
     id: "lockdown",
     name: "Lockdown",
     emoji: "\u{1F6E1}\uFE0F",
-    description:
-      "Maximum security. All permissions denied, sandbox enforced on all agents. The agent can only respond to messages — it cannot access files, the network, or run commands. Ideal for untrusted environments or initial testing.",
+    description: "All sessions sandboxed by default. Loopback gateway and an empty bundled allowlist.",
     riskLevel: "Minimal",
     config: {
       openclaw: {
@@ -34,8 +33,7 @@ export const PROFILES: SecurityProfile[] = [
     id: "balanced",
     name: "Balanced",
     emoji: "\u2696\uFE0F",
-    description:
-      "Sensible defaults for everyday use. The agent can browse the web and access the filesystem with a prompt, but shell access and network exposure remain locked down. Sandbox runs on non-main agents.",
+    description: "Non-main sessions sandboxed by default. Review the bundled allowlist.",
     riskLevel: "Moderate",
     config: {
       openclaw: {
@@ -54,8 +52,7 @@ export const PROFILES: SecurityProfile[] = [
     id: "developer",
     name: "Developer",
     emoji: "\u{1F6E0}\uFE0F",
-    description:
-      "Permissive settings for developers who need the agent to run commands and write code. Shell and filesystem access are granted, but the agent still prompts for network calls. Sandbox runs on non-main agents. Not recommended for production.",
+    description: "Same OpenClaw defaults as Balanced, with different advisory preferences.",
     riskLevel: "Elevated",
     config: {
       openclaw: {
@@ -74,8 +71,7 @@ export const PROFILES: SecurityProfile[] = [
     id: "migrate",
     name: "Migration Ready",
     emoji: "\u{1F680}",
-    description:
-      "Minimal config for users evaluating alternative agent platforms. Disables everything except basic chat functionality so you can test in parallel without conflicts.",
+    description: "Same OpenClaw settings as Lockdown for a migration trial.",
     riskLevel: "Minimal",
     config: {
       openclaw: {

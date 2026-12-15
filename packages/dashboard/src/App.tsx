@@ -1,166 +1,268 @@
-import { useState } from "react";
-import { SetupWizard } from "./pages/SetupWizard.js";
-import { PermissionDashboard } from "./pages/PermissionDashboard.js";
-import { SkillScanner } from "./pages/SkillScanner.js";
-import { AuditLog } from "./pages/AuditLog.js";
-import { BoltClawLogo } from "./components/BoltClawLogo.js";
+import { useEffect, useState, useRef } from "react";
+import {
+  LayoutGrid,
+  ScanLine,
+  History,
+  Settings2,
+  ArrowRight,
+  FileSearch,
+  ShieldCheck,
+  FlaskConical,
+  Monitor,
+  RefreshCw,
+  CircleAlert,
+} from "lucide-react";
+import { request } from "./api";
+import { Settings } from "./pages/Settings";
+import { SkillScanner } from "./pages/SkillScanner";
+import { AuditLog, Events } from "./pages/AuditLog";
+import type { AuditEvent, Snapshot, ScanResult } from "./types";
 
-const TABS = [
-  {
-    id: "wizard",
-    label: "Setup Wizard",
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-      </svg>
-    ),
-  },
-  {
-    id: "dashboard",
-    label: "Permissions",
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
-        <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
-      </svg>
-    ),
-  },
-  {
-    id: "scanner",
-    label: "Skill Scanner",
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-        <line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>
-      </svg>
-    ),
-  },
-  {
-    id: "audit",
-    label: "Audit Log",
-    icon: (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-        <polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/>
-        <line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/>
-      </svg>
-    ),
-  },
+const tabs = [
+  ["Overview", LayoutGrid],
+  ["Scanner", ScanLine],
+  ["OpenClaw settings", Settings2],
+  ["Activity", History],
 ] as const;
-
-type TabId = (typeof TABS)[number]["id"];
+type Tab = (typeof tabs)[number][0];
 
 export function App() {
-  const [tab, setTab] = useState<TabId>("wizard");
-
+  const [tab, setTab] = useState<Tab>("Overview");
+  const [state, setState] = useState<Snapshot>();
+  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [verified, setVerified] = useState(false);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [result, setResult] = useState<ScanResult>();
+  const [sample, setSample] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const seq = useRef(0);
+  async function refresh() {
+    const id = ++seq.current;
+    setError("");
+    setLoading(true);
+    const [config, log] = await Promise.allSettled([
+      request<Snapshot>("/config"),
+      request<{ events: AuditEvent[] }>("/audit"),
+    ]);
+    if (id !== seq.current) return;
+    setState(config.status === "fulfilled" ? config.value : undefined);
+    setEvents(log.status === "fulfilled" ? log.value.events : []);
+    if (config.status === "rejected") setError(config.reason.message);
+    else if (log.status === "rejected") setError(log.reason.message);
+    setLoading(false);
+  }
+  useEffect(() => {
+    void refresh();
+  }, []);
+  function go(next: Tab, runSample = false) {
+    setVerified(false);
+    setSample(runSample);
+    setTab(next);
+    if (next !== "Scanner") void refresh();
+    requestAnimationFrame(() => {
+      heading.current?.focus();
+      window.scrollTo(0, 0);
+    });
+  }
+  const findings = state?.score.findings ?? [];
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* ── Header ─────────────────────────────────────────── */}
-      <header
-        className="sticky top-0 z-50 border-b"
-        style={{
-          borderColor: "rgba(255,255,255,0.06)",
-          background: "rgba(7, 12, 20, 0.92)",
-          backdropFilter: "blur(20px)",
-          WebkitBackdropFilter: "blur(20px)",
-          backgroundImage: "linear-gradient(90deg, rgba(220,38,38,0.07) 0%, transparent 50%)",
-        }}
-      >
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          {/* Brand */}
-          <a href="#" className="flex items-center gap-3 group" onClick={(e) => e.preventDefault()}>
-            <div
-              className="relative flex-shrink-0"
-              style={{
-                filter: "drop-shadow(0 0 12px rgba(239, 68, 68, 0.4))",
-                transition: "filter 0.2s ease",
-              }}
-            >
-              <BoltClawLogo size={34} />
-            </div>
-            <div className="flex flex-col leading-none" style={{ fontFamily: "'Outfit', sans-serif" }}>
-              <span className="font-bold text-[19px] tracking-tight text-slate-50">
-                Bolt<span style={{ color: "#ef4444" }}>Claw</span>
-              </span>
-              <span
-                className="text-[9px] font-mono tracking-[0.15em] uppercase mt-1"
-                style={{ color: "rgba(239, 68, 68, 0.8)", opacity: 0.8 }}
-              >
-                Security Control Panel
-              </span>
-            </div>
-            <span
-              className="text-xs font-mono ml-1 px-1.5 py-0.5 rounded"
-              style={{
-                background: "rgba(220,38,38,0.1)",
-                border: "1px solid rgba(220,38,38,0.2)",
-                color: "rgba(220,38,38,0.8)",
-                fontSize: "10px",
-              }}
-            >
-              v1.0
-            </span>
-          </a>
-
-          {/* Nav */}
-          <nav className="flex items-center gap-1">
-            {TABS.map((t) => (
+    <>
+      <header>
+        <div className="wrap mast">
+          <button className="brand" onClick={() => go("Overview")}>
+            <img width="176" src="/wordmark.svg" alt="BoltClaw" />
+          </button>
+          <nav aria-label="Main">
+            {tabs.map(([name, Icon]) => (
               <button
-                key={t.id}
-                id={`tab-${t.id}`}
-                onClick={() => setTab(t.id)}
-                className={`nav-tab ${tab === t.id ? "active" : ""}`}
-                style={{ fontSize: "13px" }}
+                key={name}
+                aria-current={tab === name ? "page" : undefined}
+                onClick={() => go(name)}
               >
-                <span className="opacity-80">{t.icon}</span>
-                <span className="hidden sm:inline">{t.label}</span>
+                <Icon />
+                {name}
               </button>
             ))}
           </nav>
-
-          {/* Status indicator */}
-          <div
-            className="hidden md:flex items-center gap-2 text-xs font-mono"
-            style={{ color: "#64748b" }}
-          >
-            <span
-              className="inline-block w-2 h-2 rounded-full animate-pulse"
-              style={{ background: "#22c55e", boxShadow: "0 0 6px rgba(34,197,94,0.6)" }}
-            />
-            <span style={{ color: "#4ade80" }}>Live</span>
-          </div>
+          <span className="mode">
+            {state?.demo ? (
+              <>
+                <FlaskConical />
+                Demo workspace
+              </>
+            ) : (
+              <>
+                <Monitor />
+                Local dashboard
+              </>
+            )}
+          </span>
         </div>
       </header>
-
-      {/* ── Content ────────────────────────────────────────── */}
-      <main className="flex-1 max-w-7xl mx-auto w-full px-6 py-8 animate-fade-in">
-        {tab === "wizard"    && <SetupWizard onComplete={() => setTab("dashboard")} />}
-        {tab === "dashboard" && <PermissionDashboard />}
-        {tab === "scanner"   && <SkillScanner />}
-        {tab === "audit"     && <AuditLog />}
+      <main className="wrap">
+        <div className="line title">
+          <h1 ref={heading} tabIndex={-1}>
+            {tab}
+          </h1>
+          {tab !== "Scanner" && (
+            <button
+              className="plain"
+              disabled={loading}
+              onClick={() => {
+                setVerified(false);
+                void refresh();
+              }}
+            >
+              <RefreshCw />
+              {loading ? "Loading…" : "Refresh"}
+            </button>
+          )}
+        </div>
+        {error && (
+          <p role="alert">
+            {error} <button onClick={refresh}>Retry</button>
+          </p>
+        )}
+        {tab === "Overview" && (
+          <>
+            <section className="hero">
+              <div className="kicker">
+                <ScanLine /> Skill scanner
+              </div>
+              <h2>Check a skill before you install it.</h2>
+              <p>
+                Look for risky code and hidden instructions. Review each match
+                without running the skill.
+              </p>
+              <div className="actions">
+                <button
+                  className="primary"
+                  onClick={() => {
+                    setResult(undefined);
+                    go("Scanner");
+                  }}
+                >
+                  New scan <ArrowRight />
+                </button>
+                <button onClick={() => go("Scanner", true)}>
+                  <FlaskConical />
+                  Run sample scan
+                </button>
+              </div>
+            </section>
+            <div className="columns">
+              <section className="panel">
+                <div className="line">
+                  <h2>Recent scans</h2>
+                  <button className="link" onClick={() => go("Activity")}>
+                    Activity <ArrowRight />
+                  </button>
+                </div>
+                {result && (
+                  <button className="last" onClick={() => go("Scanner")}>
+                    <FileSearch />
+                    <span>
+                      <strong>{result.skillPath}</strong>
+                      <small>
+                        {result.matches.length} matches · {result.status}
+                      </small>
+                    </span>
+                    <ArrowRight />
+                  </button>
+                )}
+                {events.some((e) => e.action === "scan") || result ? (
+                  <Events
+                    events={events
+                      .filter((e) => e.action === "scan")
+                      .slice(result ? 1 : 0, 4)}
+                  />
+                ) : (
+                  <div className="empty">
+                    <FileSearch />
+                    <h3>{loading ? "Loading scans…" : "No scans yet"}</h3>
+                    <p>
+                      Start with a local file or try the bundled release helper.
+                    </p>
+                  </div>
+                )}
+              </section>
+              <section className="panel">
+                <div className="line">
+                  <h2>OpenClaw</h2>
+                  <ShieldCheck />
+                </div>
+                {state ? (
+                  <>
+                    <p>
+                      {state.demo
+                        ? "Sample configuration"
+                        : "Configuration on disk"}{" "}
+                      · {findings.length} to review
+                    </p>
+                    {findings.map((f) => (
+                      <div key={f.setting} className="notice">
+                        <CircleAlert />
+                        {f.message}
+                      </div>
+                    ))}
+                    {!findings.length && (
+                      <p>
+                        No current configuration findings. Runtime permissions
+                        are unverified.
+                      </p>
+                    )}
+                    <button
+                      className="link"
+                      onClick={() => go("OpenClaw settings")}
+                    >
+                      Review settings <ArrowRight />
+                    </button>
+                  </>
+                ) : (
+                  <p>
+                    {loading ? "Loading settings…" : "Settings unavailable"}
+                  </p>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+        {tab === "Scanner" && (
+          <SkillScanner
+            root={state?.scanRoot}
+            demo={state?.demo}
+            initialSample={sample}
+            result={result}
+            onResult={setResult}
+          />
+        )}
+        {verified && state && tab === "OpenClaw settings" && (
+          <p role="status">Configuration verified on disk.</p>
+        )}
+        {tab === "OpenClaw settings" && state && (
+          <Settings
+            key={JSON.stringify(state.config)}
+            state={state}
+            edited={() => setVerified(false)}
+            refresh={async () => {
+              await refresh();
+              setVerified(true);
+            }}
+          />
+        )}
+        {tab === "Activity" && (
+          <AuditLog
+            events={events}
+            refresh={refresh}
+            clearResult={() => setResult(undefined)}
+          />
+        )}
       </main>
-
-      {/* ── Footer ─────────────────────────────────────────── */}
-      <footer
-        className="border-t py-4 text-center text-xs font-mono"
-        style={{
-          borderColor: "rgba(255,255,255,0.05)",
-          color: "#1e293b",
-          background: "rgba(7,12,20,0.8)",
-        }}
-      >
-        <span style={{ color: "#334155" }}>
-          BoltClaw&nbsp;·&nbsp;Security control panel for Claude Code skills and MCP servers&nbsp;·&nbsp;
-          <a
-            href="https://github.com/craigmccart/BoltClaw"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "rgba(220,38,38,0.5)", textDecoration: "none" }}
-          >
-            MIT Licence
-          </a>
-        </span>
+      <footer className="wrap">
+        BoltClaw · Static analysis only. Review the source before granting
+        access.
       </footer>
-    </div>
+    </>
   );
 }
