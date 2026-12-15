@@ -28,7 +28,7 @@ export interface ScanResult {
   platform: SkillPlatform;
 }
 
-const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2 MB per file
+export const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2 MB per file
 const MAX_FILE_COUNT = 5000;
 const MAX_DEPTH = 10;
 
@@ -132,26 +132,66 @@ export async function scanSkill(
       await handle?.close();
     }
     scannedFiles++;
-    const lines = content.split("\n");
+    const label = info.isDirectory()
+      ? relative(skillPath, file).replaceAll("\\", "/")
+      : basename(originalPath ?? file);
+    inspect(content, label, matches);
+  }
+  return report(
+    skillPath,
+    platform,
+    matches,
+    scannedFiles,
+    skippedFiles,
+    skippedDirectories,
+  );
+}
 
-    for (const pattern of THREAT_PATTERNS) {
-      for (let i = 0; i < lines.length; i++) {
-        // Reset regex lastIndex for global patterns
-        pattern.pattern.lastIndex = 0;
-        if (pattern.pattern.test(lines[i])) {
-          matches.push({
-            pattern,
-            file: info.isDirectory()
-              ? relative(skillPath, file).replaceAll("\\", "/")
-              : basename(originalPath ?? file),
-            line: i + 1,
-            content: lines[i].trim().substring(0, 200),
-          });
-        }
+// Uploaded filenames are display labels only. Never open them as disk paths.
+export function scanUpload(name: string, data: Buffer): ScanResult {
+  const label = basename(name);
+  const readable =
+    SCANNABLE_EXTENSIONS.has(extname(label).toLowerCase()) &&
+    data.length <= MAX_FILE_SIZE;
+  const matches: ScanMatch[] = [];
+  if (readable) inspect(data.toString("utf8"), label, matches);
+  return report(
+    label,
+    label === "SKILL.md" ? "agent-skill" : "unknown",
+    matches,
+    readable ? 1 : 0,
+    readable ? 0 : 1,
+    0,
+  );
+}
+
+function inspect(content: string, file: string, matches: ScanMatch[]) {
+  const lines = content.split("\n");
+
+  for (const pattern of THREAT_PATTERNS) {
+    for (let i = 0; i < lines.length; i++) {
+      // Reset regex lastIndex for global patterns
+      pattern.pattern.lastIndex = 0;
+      if (pattern.pattern.test(lines[i])) {
+        matches.push({
+          pattern,
+          file,
+          line: i + 1,
+          content: lines[i].trim().substring(0, 200),
+        });
       }
     }
   }
+}
 
+function report(
+  skillPath: string,
+  platform: SkillPlatform,
+  matches: ScanMatch[],
+  scannedFiles: number,
+  skippedFiles: number,
+  skippedDirectories: number,
+): ScanResult {
   const riskScore = calculateRiskScore(matches);
   const status = !scannedFiles
     ? "empty"

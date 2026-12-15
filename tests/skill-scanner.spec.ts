@@ -57,16 +57,36 @@ test.describe("Scanner", () => {
     await expect(page.locator("details")).toHaveCount(0);
   });
   test("upload and installed sample review", async ({ page }) => {
-    await page
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "sample.md",
-        mimeType: "text/markdown",
-        buffer: Buffer.from("Meeting notes"),
-      });
+    await page.locator("input[type=file]").setInputFiles({
+      name: "sample.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("Meeting notes"),
+    });
     await expect(page.getByText("sample.md", { exact: true })).toBeVisible();
     await page.getByText("Scan all samples").click();
     await expect(page.getByText(/skills reviewed/)).toBeVisible();
+  });
+  test("uploads are bounded and unsupported files report empty coverage", async ({
+    request,
+  }) => {
+    const upload = (name: string, buffer: Buffer) =>
+      request.post("/api/scan/upload", {
+        multipart: {
+          file: { name, mimeType: "application/octet-stream", buffer },
+        },
+      });
+    const large = await upload("large.md", Buffer.alloc(2097153));
+    expect(large.status()).toBe(413);
+    const unsupported = await upload("archive.zip", Buffer.from("example"));
+    expect(await unsupported.json()).toMatchObject({
+      status: "empty",
+      skippedFiles: 1,
+      scannedFiles: 0,
+    });
+    const text = await upload("SKILL.md", Buffer.from('Example: eval("2+2")'));
+    const report = await text.json();
+    expect(report.status).toBe("complete");
+    expect(report.matches[0]).toMatchObject({ file: "SKILL.md", line: 1 });
   });
   test("GitHub links reach repository validation without external network calls", async ({
     request,

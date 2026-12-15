@@ -2,7 +2,7 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import { managedConfig, readConfig, writeConfig, listBackups, restoreConfig, scoreConfig, PROFILES } from "@boltclaw/config-engine";
-import { scanSkill } from "@boltclaw/skill-scanner";
+import { scanSkill, scanUpload, MAX_FILE_SIZE } from "@boltclaw/skill-scanner";
 import { existsSync, mkdirSync } from "node:fs";
 import { mkdtemp, rm, readFile, writeFile, appendFile, truncate, readdir, stat } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
@@ -17,7 +17,10 @@ import { rateLimit } from "express-rate-limit";
 import { ScanRequestSchema, selectScanTarget, SCAN_ROOT } from "./validation.js";
 
 const execFileAsync = promisify(execFile);
-const upload = multer({ dest: tmpdir() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 0 },
+}).single("file");
 
 const app = express();
 app.use(helmet({
@@ -509,31 +512,32 @@ app.post("/api/scan", async (req, res) => {
   }
 });
 
-app.post("/api/scan/upload", upload.single("file"), async (req, res) => {
-  if (!req.file) {
-    res.status(400).json({ error: "No file uploaded" });
-    return;
-  }
-  
+app.post("/api/scan/upload", (req, res) => {
   if (activeScans >= MAX_CONCURRENT_SCANS) {
-    rm(req.file.path, { force: true }).catch(() => {});
     res.status(429).json({ error: "Too many scans in progress" });
     return;
   }
   activeScans++;
-  
-  try {
-    const result = await scanSkill(req.file.path, req.file.originalname);
-    result.skillPath = req.file.originalname;
-    logEvent("scan", result.riskLevel === "danger" ? "danger" : "info", `Uploaded file scanned: ${req.file.originalname} - ${result.riskLevel}`);
-    res.json(result);
-  } catch (err) {
-    console.error("Upload scan failed:", err);
-    res.status(500).json({ error: "Scan failed" });
-  } finally {
-    activeScans--;
-    rm(req.file.path, { force: true }).catch(() => {});
-  }
+  upload(req, res, (err) => {
+    try {
+      if (err?.code === "LIMIT_FILE_SIZE") {
+        res.status(413).json({ error: "File exceeds the 2 MiB upload limit." });
+        return;
+      }
+      if (err || !req.file) {
+        res.status(400).json({ error: "Upload one file at a time." });
+        return;
+      }
+      const result = scanUpload(req.file.originalname, req.file.buffer);
+      logEvent("scan", result.riskLevel === "danger" ? "danger" : "info",
+        `Uploaded file scanned: ${result.skillPath} - ${result.status}`);
+      res.json(result);
+    } catch {
+      res.status(500).json({error:"Upload scan failed"});
+    } finally {
+      activeScans--;
+    }
+  });
 });
 
 app.get("/api/scan/audit", async (_req, res) => {
