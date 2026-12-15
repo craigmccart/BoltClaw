@@ -74,3 +74,24 @@ export async function apiFetch(
   }
   return fetch(input, { ...init, headers });
 }
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetch("/api" + path, init);
+  if (response.status === 401)
+    throw new Error(
+      "Access token expired or invalid. Reopen the authenticated URL.",
+    );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "Request failed (" + response.status + ").");
+  }
+  return response.json();
+}
+
+export function post<T>(path: string, body: unknown): Promise<T> {
+  return request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

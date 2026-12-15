@@ -4,20 +4,18 @@ import { APP_URL } from "./helpers.js";
 test.describe("Permission Dashboard", () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(APP_URL);
-    await page.locator("nav").getByText("Permissions").click();
+    await page.locator("nav").getByText("OpenClaw settings").click();
   });
 
-  test("shows the security score gauge", async ({ page }) => {
-    await expect(page.locator("svg circle").first()).toBeVisible();
-    await expect(page.getByText("Overall Security Score")).toBeVisible();
-  });
-
-  test("shows permission cards", async ({ page }) => {
-    const main = page.locator("main");
-    await expect(main.getByText("Shell").first()).toBeVisible();
-    await expect(main.getByText("Filesystem").first()).toBeVisible();
-    await expect(main.getByText("Browser").first()).toBeVisible();
-    await expect(main.getByText("Network").first()).toBeVisible();
+  test("separates settings on disk from advisory preferences", async ({
+    page,
+  }) => {
+    await expect(
+      page.getByRole("heading", { name: "Advisory preferences" }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Default sandbox")).toHaveValue("non-main");
+    await expect(page.getByLabel("Gateway binding")).toHaveValue("loopback");
+    await expect(page.locator(".pref")).toHaveCount(4);
   });
 
   test("config API returns config and score", async ({ request }) => {
@@ -33,7 +31,9 @@ test.describe("Permission Dashboard", () => {
     expect(body.score.grade).toMatch(/^[A-F]$/);
   });
 
-  test("config write round-trip preserves valid schema", async ({ request }) => {
+  test("config write round-trip preserves valid schema", async ({
+    request,
+  }) => {
     // Read current config
     const readRes = await request.get("/api/config");
     const { config } = await readRes.json();
@@ -49,7 +49,7 @@ test.describe("Permission Dashboard", () => {
     const readRes2 = await request.get("/api/config");
     const { config: config2 } = await readRes2.json();
     expect(config2.openclaw.agents).toEqual(config.openclaw.agents);
-    expect(config2.openclaw.gateway.mode).toBe(config.openclaw.gateway.mode);
+    expect(config2.openclaw.gateway.auth).toBeUndefined();
     expect(config2.openclaw.gateway.bind).toBe(config.openclaw.gateway.bind);
     expect(config2.boltclaw.security).toEqual(config.boltclaw.security);
   });

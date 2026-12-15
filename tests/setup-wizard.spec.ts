@@ -1,49 +1,39 @@
 import { test, expect } from "@playwright/test";
-import { APP_URL } from "./helpers.js";
+import { APP_URL } from "./helpers";
 
-test.describe("Setup Wizard", () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto(APP_URL);
-    await page.locator("nav").getByText("Setup Wizard").click();
-  });
+test("guided setup previews settings and restores the previous snapshot", async ({
+  page,
+  request,
+}) => {
+  await page.goto(APP_URL);
+  await page.getByRole("button", { name: "OpenClaw settings" }).click();
+  const initial = await (await request.get("/api/config")).json();
+  expect(initial.demo).toBe(true);
+  await expect(page.locator(".preset")).toHaveCount(4);
+  await page.getByRole("button", { name: /^Lockdown/ }).click();
+  await expect(page.getByText("Proposed changes")).toBeVisible();
+  expect((await (await request.get("/api/config")).json()).config).toEqual(
+    initial.config,
+  );
+  await page.getByText("Save changes").click();
+  await expect(page.getByLabel("Default sandbox")).toHaveValue("all");
+  const backup = page.getByLabel("Backup", { exact: true });
+  await expect(backup.locator("option").nth(1)).toBeAttached();
+  await backup.selectOption({ index: 1 });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Restore backup" }).click();
+  await expect(page.getByLabel("Default sandbox")).toHaveValue("non-main");
+  expect((await (await request.get("/api/config")).json()).config).toEqual(
+    initial.config,
+  );
+});
 
-  test("shows security profile cards", async ({ page }) => {
-    await expect(page.getByRole("heading", { name: "Choose a security profile" })).toBeVisible();
-    await expect(page.locator("text=Lockdown").first()).toBeVisible();
-    await expect(page.locator("text=Balanced").first()).toBeVisible();
-    await expect(page.locator("text=Developer").first()).toBeVisible();
-    await expect(page.locator("text=Migration Ready").first()).toBeVisible();
-  });
-
-  test("selecting a profile advances to next step", async ({ page }) => {
-    await page.locator("text=Balanced").first().click();
-    await expect(page.getByText("Who can message your agent?")).toBeVisible();
-  });
-
-  test("can navigate through all steps", async ({ page }) => {
-    // Step 0: pick profile
-    await page.locator("text=Lockdown").first().click();
-
-    // Step 1: messaging — advance
-    await page.getByRole("button", { name: /Next/ }).click();
-
-    // Step 2: fine-tune permissions
-    await expect(page.getByText("Shell Access")).toBeVisible();
-    await page.getByRole("button", { name: "Review Config" }).click();
-
-    // Step 3: review
-    await expect(page.getByText("Review & Apply")).toBeVisible();
-  });
-
-  test("profiles endpoint returns all four profiles", async ({ request }) => {
-    const res = await request.get("/api/profiles");
-    expect(res.ok()).toBeTruthy();
-    const body = await res.json();
-    expect(body.profiles).toHaveLength(4);
-    const ids = body.profiles.map((p: { id: string }) => p.id);
-    expect(ids).toContain("lockdown");
-    expect(ids).toContain("balanced");
-    expect(ids).toContain("developer");
-    expect(ids).toContain("migrate");
-  });
+test("profile presets are available through the API", async ({ request }) => {
+  const { profiles } = await (await request.get("/api/profiles")).json();
+  expect(profiles.map((p: { id: string }) => p.id)).toEqual([
+    "lockdown",
+    "balanced",
+    "developer",
+    "migrate",
+  ]);
 });

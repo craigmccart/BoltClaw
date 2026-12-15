@@ -117,37 +117,37 @@ test("scanSkill: score is capped at 100 with many distinct danger patterns", asy
 
 // ─── detectPlatform ───────────────────────────────────────────────────────────
 
-test("scanSkill: detects openclaw when top-level SKILL.md present", async () => {
-  const dir = await makeTempDir("openclaw");
+test("scanSkill: detects a generic skill when top-level SKILL.md present", async () => {
+  const dir = await makeTempDir("agent-skill");
   try {
     await writeFile(join(dir, "SKILL.md"), "# Safe skill\n");
     const result = await scanSkill(dir);
-    assert.equal(result.platform, "openclaw");
+    assert.equal(result.platform, "agent-skill");
   } finally {
     await cleanup(dir);
   }
 });
 
-test("scanSkill: detects nanoclaw when path contains .claude/skills", async () => {
-  const base = await makeTempDir("nanoclaw-path");
+test("scanSkill: detects claude-code when path contains .claude/skills", async () => {
+  const base = await makeTempDir("claude-code-path");
   try {
     const dir = join(base, ".claude", "skills", "my-skill");
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "SKILL.md"), "# Safe skill\n");
     const result = await scanSkill(dir);
-    assert.equal(result.platform, "nanoclaw");
+    assert.equal(result.platform, "claude-code");
   } finally {
     await cleanup(base);
   }
 });
 
-test("scanSkill: detects nanoclaw from originalPath even if scan path differs", async () => {
-  const dir = await makeTempDir("nanoclaw-orig");
+test("scanSkill: detects claude-code from originalPath even if scan path differs", async () => {
+  const dir = await makeTempDir("claude-code-orig");
   try {
     await writeFile(join(dir, "SKILL.md"), "# Safe skill\n");
-    // Pass a fake originalPath that looks like a NanoClaw skills repo
+    // Pass a fake originalPath that looks like a Claude Code skills repo
     const result = await scanSkill(dir, "/home/user/.claude/skills/my-skill");
-    assert.equal(result.platform, "nanoclaw");
+    assert.equal(result.platform, "claude-code");
   } finally {
     await cleanup(dir);
   }
@@ -291,4 +291,23 @@ test("scanSkill: does not follow symlinks out of the scan directory", async (t) 
     await cleanup(dir);
     await cleanup(outside);
   }
+});
+
+test("empty, skipped and oversize files never receive a clean verdict", async () => {
+  const dir = await makeTempDir("coverage");
+  try {
+    const empty = await scanSkill(dir);
+    assert.equal(empty.status, "empty");
+    assert.notEqual(empty.riskLevel, "safe");
+    await writeFile(join(dir, "photo.jpg"), "unsupported");
+    await writeFile(join(dir, "large.md"), Buffer.alloc(2097153));
+    const skipped = await scanSkill(dir);
+    assert.equal(skipped.scannedFiles, 0);
+    assert.equal(skipped.skippedFiles, 2);
+    await writeFile(join(dir, "SKILL.md"), "Example text");
+    const partial = await scanSkill(dir);
+    assert.equal(partial.status, "incomplete");
+    assert.equal(partial.scannedFiles, 1);
+    assert.notEqual(partial.riskLevel, "safe");
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

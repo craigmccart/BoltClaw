@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 64" width="250" height="64" role="img" aria-label="BoltClaw">
-  <!-- For dark backgrounds. Three claw strokes behind a lightning bolt, as in the dashboard favicon. -->
-  <g transform="translate(4 8)">
-    <path d="M12 8L4 32M24 6L16 34M36 4L28 36" fill="none" stroke="#EF4444" stroke-width="4" stroke-linecap="round"/>
-    <path d="M42 16L20 28V22H6L28 10V16L42 16Z" fill="#F4F5F7"/>
-  </g>
-  <g font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.5">
-    <text x="62" y="44" fill="#F4F5F7" textLength="70" lengthAdjust="spacingAndGlyphs">Bolt</text>
-    <text x="134" y="44" fill="#EF4444" textLength="88" lengthAdjust="spacingAndGlyphs">Claw</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 322 64" role="img" aria-label="BoltClaw" color="#f3f2ee">
+  <g transform="translate(0 8)"><path fill="#ff594c" d="M28 2H14L2 29h13L10 46l29-29H22z"/><path fill="currentColor" d="M39 6h6l-9 9h-6zM43 18h5L26 40h-5z"/></g>
+  <g fill="none" stroke="currentColor" stroke-width="6.5" stroke-linejoin="miter" transform="translate(63 15) skewX(-6)">
+    <path d="M0 34V0h17l5 5v7l-5 5H1m16 0 6 5v7l-5 5H0"/>
+    <path d="M36 0h14l5 5v24l-5 5H36l-5-5V5Z"/>
+    <path d="M64 -3v37h21M81 0h28M95 0v37"/>
+    <g stroke="#ff594c">
+      <path d="M139 0h-18l-6 6v22l6 6h18M148 -3v37h19"/>
+      <path d="m172 37 10-37h8l10 37m-23-11h18M203-3l7 37h6l7-23 7 23h6l8-37"/>
+    </g>
   </g>
 </svg>

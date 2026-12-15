@@ -15,10 +15,7 @@
   "gateway": {
     "mode": "local",
     "bind": "loopback",
-    "port": 18789,
-    "auth": {
-      "token": ""
-    }
+    "port": 18789
   },
   "skills": {
     "allowBundled": [

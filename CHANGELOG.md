@@ -2,6 +2,14 @@
 
 All notable changes to BoltClaw are documented here.
 
+## [1.2.0] - Unreleased
+
+- Lead with skill review, two inert sample reports and an isolated local demo.
+- Report empty and partial scans explicitly and count only files actually read. Identify generic skill manifests separately from Claude Code paths.
+- Separate OpenClaw settings from advisory preferences. Preserve unrelated values, verify saves and restore paired backups.
+- Limit the dashboard configuration response to managed fields. Callers relying on unrelated configuration fields should read those from the original file.
+- Run the browser suite against a disposable server. The Docker demo uses a named configuration volume and keeps Ollama internal.
+
 ## [1.1.3] - 2026-12-08
 
 ### Security

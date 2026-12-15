@@ -1,6 +1,10 @@
 import { open, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
-import { THREAT_PATTERNS, type ThreatPattern, type Severity } from "./patterns.js";
+import { join, extname, basename, relative } from "node:path";
+import {
+  THREAT_PATTERNS,
+  type ThreatPattern,
+  type Severity,
+} from "./patterns.js";
 
 export interface ScanMatch {
   pattern: ThreatPattern;
@@ -9,7 +13,7 @@ export interface ScanMatch {
   content: string;
 }
 
-export type SkillPlatform = "openclaw" | "nanoclaw" | "unknown";
+export type SkillPlatform = "claude-code" | "agent-skill" | "unknown";
 
 export interface ScanResult {
   skillPath: string;
@@ -18,6 +22,9 @@ export interface ScanResult {
   riskLevel: Severity;
   summary: string;
   scannedFiles: number;
+  skippedFiles: number;
+  skippedDirectories: number;
+  status: "complete" | "incomplete" | "empty";
   platform: SkillPlatform;
 }
 
@@ -39,88 +46,92 @@ const SCANNABLE_EXTENSIONS = new Set([
   ".toml",
 ]);
 
-const SKIP_DIRS = new Set(["node_modules", ".git", ".env", ".aws", ".ssh", ".vscode"]);
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  ".env",
+  ".aws",
+  ".ssh",
+  ".vscode",
+]);
 
-async function collectFiles(dir: string, depth = 0): Promise<string[]> {
-  if (depth > MAX_DEPTH) return [];
-  const results: string[] = [];
-  
-  let entries;
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (err: any) {
-    if (err.code === "ENOTDIR") {
-      const ext = dir.substring(dir.lastIndexOf("."));
-      if (SCANNABLE_EXTENSIONS.has(ext)) {
-        return [dir];
-      }
-      return [];
-    }
-    throw err;
-  }
-
-  for (const entry of entries) {
-    if (results.length >= MAX_FILE_COUNT) break;
-    // Never follow symlinks. A skill repo could ship a link pointing outside
-    // the scan directory (for example at a private key) to get its contents
-    // read and echoed back in scan results.
-    if (entry.isSymbolicLink()) continue;
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".env")) continue;
-      results.push(...(await collectFiles(fullPath, depth + 1)));
-    } else {
-      const ext = entry.name.substring(entry.name.lastIndexOf("."));
-      if (SCANNABLE_EXTENSIONS.has(ext)) {
-        results.push(fullPath);
-      }
-    }
-  }
-  return results;
-}
-
-function detectPlatform(skillPath: string, files: string[], originalPath?: string): SkillPlatform {
-  // Check both the scan path and original path (for GitHub URLs where temp path differs)
-  const pathsToCheck = [skillPath, originalPath || ""].map((p) => p.replace(/\\/g, "/"));
-  if (pathsToCheck.some((p) => p.includes(".claude/skills"))) {
-    return "nanoclaw";
-  }
-  // Claude Code skills collection: multiple subdirectories each containing a SKILL.md
-  const skillMdFiles = files.filter((f) => {
-    const relative = f.replace(skillPath, "").replace(/\\/g, "/").replace(/^\//, "");
-    return relative.endsWith("/SKILL.md") || relative === "SKILL.md";
-  });
-  const hasTopLevelSkillMd = skillMdFiles.some((f) => {
-    const relative = f.replace(skillPath, "").replace(/\\/g, "/").replace(/^\//, "");
-    return relative === "SKILL.md";
-  });
-  if (hasTopLevelSkillMd) return "openclaw";
-  // Multiple SKILL.md files in subdirectories suggests a Claude Code skills collection
-  if (skillMdFiles.length > 1) return "nanoclaw";
-  return "unknown";
-}
-
-export async function scanSkill(skillPath: string, originalPath?: string): Promise<ScanResult> {
+export async function scanSkill(
+  skillPath: string,
+  originalPath?: string,
+): Promise<ScanResult> {
   const info = await stat(skillPath);
-  const files = info.isDirectory()
-    ? await collectFiles(skillPath)
-    : [skillPath];
+  const files: string[] = [];
+  let skippedFiles = 0,
+    skippedDirectories = 0,
+    scannedFiles = 0;
+  async function collect(dir: string, depth: number): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (
+          depth >= MAX_DEPTH ||
+          files.length >= MAX_FILE_COUNT ||
+          SKIP_DIRS.has(entry.name) ||
+          entry.name.startsWith(".env")
+        ) {
+          skippedDirectories++;
+        } else {
+          await collect(path, depth + 1);
+        }
+      } else if (
+        entry.isFile() &&
+        files.length < MAX_FILE_COUNT &&
+        SCANNABLE_EXTENSIONS.has(extname(entry.name).toLowerCase())
+      ) {
+        files.push(path);
+      } else {
+        // Includes symlinks. Never follow a link into another directory.
+        skippedFiles++;
+      }
+    }
+  }
+  if (info.isDirectory()) await collect(skillPath, 0);
+  else if (
+    info.isFile() &&
+    SCANNABLE_EXTENSIONS.has(extname(originalPath ?? skillPath).toLowerCase())
+  )
+    files.push(skillPath);
+  else skippedFiles++;
 
-  const platform = detectPlatform(skillPath, files, originalPath);
+  const paths = [skillPath, originalPath ?? ""].map((path) =>
+    path.replace(/\\/g, "/"),
+  );
+  const platform = paths.some((path) =>
+    /(^|\/)\.claude\/skills(\/|$)/.test(path),
+  )
+    ? "claude-code"
+    : files.some((file) => basename(file) === "SKILL.md") ||
+        originalPath === "SKILL.md"
+      ? "agent-skill"
+      : "unknown";
   const matches: ScanMatch[] = [];
 
   for (const file of files) {
     // Size-check and read through the same file handle so the file cannot be
     // swapped between the check and the read.
     let content: string;
-    const handle = await open(file, "r");
+    let handle;
     try {
+      handle = await open(file, "r");
       const fileInfo = await handle.stat();
-      if (fileInfo.size > MAX_FILE_SIZE) continue;
+      if (fileInfo.size > MAX_FILE_SIZE) {
+        skippedFiles++;
+        continue;
+      }
       content = await handle.readFile("utf-8");
+    } catch {
+      skippedFiles++;
+      continue;
     } finally {
-      await handle.close();
+      await handle?.close();
     }
+    scannedFiles++;
     const lines = content.split("\n");
 
     for (const pattern of THREAT_PATTERNS) {
@@ -130,7 +141,9 @@ export async function scanSkill(skillPath: string, originalPath?: string): Promi
         if (pattern.pattern.test(lines[i])) {
           matches.push({
             pattern,
-            file: file.replace(skillPath, "."),
+            file: info.isDirectory()
+              ? relative(skillPath, file).replaceAll("\\", "/")
+              : basename(originalPath ?? file),
             line: i + 1,
             content: lines[i].trim().substring(0, 200),
           });
@@ -140,15 +153,30 @@ export async function scanSkill(skillPath: string, originalPath?: string): Promi
   }
 
   const riskScore = calculateRiskScore(matches);
-  const riskLevel = scoreToLevel(riskScore);
+  const status = !scannedFiles
+    ? "empty"
+    : skippedFiles || skippedDirectories
+      ? "incomplete"
+      : "complete";
+  const riskLevel =
+    !matches.length && status !== "complete"
+      ? "caution"
+      : scoreToLevel(riskScore);
 
   return {
     skillPath,
     matches,
     riskScore,
     riskLevel,
-    summary: buildSummary(matches, riskLevel),
-    scannedFiles: files.length,
+    summary:
+      status === "empty"
+        ? "No supported files were read. No assessment available."
+        : buildSummary(matches, riskLevel) +
+          (status === "incomplete" ? " Some items were skipped." : ""),
+    scannedFiles,
+    skippedFiles,
+    skippedDirectories,
+    status,
     platform,
   };
 }
@@ -186,7 +214,8 @@ function scoreToLevel(score: number): Severity {
 }
 
 function buildSummary(matches: ScanMatch[], level: Severity): string {
-  if (matches.length === 0) return "No threats detected. This skill appears safe.";
+  if (matches.length === 0)
+    return "No threats matched the configured rules in the files read.";
 
   const byCategory = new Map<string, number>();
   for (const m of matches) {
@@ -200,5 +229,5 @@ function buildSummary(matches: ScanMatch[], level: Severity): string {
     ([cat, count]) => `${count} ${cat}`,
   );
 
-  return `Found ${matches.length} issue(s) across ${parts.join(", ")} categories. Risk level: ${level}.`;
+  return `Found ${matches.length} ${matches.length === 1 ? "match" : "matches"} (${parts.join(", ")}). Risk level: ${level}.`;
 }

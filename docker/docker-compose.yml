@@ -1,35 +1,31 @@
 services:
   openclaw:
-    image: ghcr.io/openclaw/openclaw:latest  # placeholder — Phase 2 will retarget to a real agent image
+    image: ghcr.io/openclaw/openclaw@sha256:930d9102ba653d3d5a918d383a12caa6ab9cab09558ab5514508aa8e3e0e7bba
     container_name: boltclaw-openclaw
     volumes:
-      - ./openclaw-defaults/openclaw.json:/home/node/.openclaw/openclaw.json
+      - demo-config:/config
       - openclaw-data:/home/node/.openclaw/skills
     networks:
       - boltclaw-net
     read_only: true
     tmpfs:
       - /tmp
-      - /home/node/.openclaw/tmp:uid=1000,gid=1000
-      - /home/node/.openclaw/canvas:uid=1000,gid=1000
-      - /home/node/.openclaw/cron:uid=1000,gid=1000
-      - /home/node/.openclaw/workspace:uid=1000,gid=1000
-      - /home/node/.openclaw/agents:uid=1000,gid=1000
+      - /home/node/.openclaw:uid=1000,gid=1000,mode=0700
     depends_on:
       - ollama
+      - dashboard
     environment:
+      - OPENCLAW_CONFIG_PATH=/config/openclaw.json
       - OLLAMA_HOST=http://ollama:11434
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
     container_name: boltclaw-ollama
     volumes:
       - ollama-models:/root/.ollama
     networks:
       - boltclaw-net
-    ports:
-      # Loopback only: Ollama has no authentication, so keep it off the network.
-      - "127.0.0.1:11434:11434"
+    # Ollama is reachable only within the Compose network.
 
   dashboard:
     build:
@@ -40,8 +36,7 @@ services:
       # Loopback only: the dashboard is not reachable from other machines.
       - "127.0.0.1:3000:3000"
     volumes:
-      - ./openclaw-defaults:/config
-      - ../test-skills:/test-skills:ro
+      - demo-config:/config
     networks:
       - boltclaw-net
     # The image runs as the unprivileged node user (uid 1000). Drop every
@@ -52,6 +47,9 @@ services:
       - "no-new-privileges:true"
     environment:
       - NODE_ENV=production
+      - BOLTCLAW_DEMO=1
+      - BOLTCLAW_SAMPLE_DIR=/test-skills
+      - CLAUDE_SKILLS_DIR=/test-skills
       - OPENCLAW_CONFIG_PATH=/config/openclaw.json
       # Folder that local-path scans are allowed to read. Defaults to the
       # bundled test skills. To scan your own skills, mount your skills folder
@@ -68,5 +66,6 @@ networks:
     driver: bridge
 
 volumes:
+  demo-config:
   openclaw-data:
   ollama-models:

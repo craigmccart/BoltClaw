@@ -19,7 +19,7 @@ import { scanSkill } from "@boltclaw/skill-scanner";
 const server = new McpServer(
   {
     name: "boltclaw",
-    version: "1.1.3",
+    version: "1.2.0",
   },
   {
     capabilities: { logging: {} },
@@ -34,7 +34,7 @@ server.registerTool(
     title: "Scan Skill",
     description:
       "Scan a Claude Code skill or MCP server for security threats before installation. " +
-      "Checks for 15 threat patterns across 6 categories: exfiltration, injection, " +
+      "Checks for patterns including: exfiltration, injection, " +
       "obfuscation, permissions, filesystem, and execution. " +
       "Accepts a local path to a skill directory or file.",
     inputSchema: z.object({
@@ -50,9 +50,9 @@ server.registerTool(
         ``,
         `**Path:** ${result.skillPath}`,
         `**Platform:** ${result.platform}`,
-        `**Risk Level:** ${result.riskLevel.toUpperCase()}`,
-        `**Risk Score:** ${result.riskScore}/100`,
-        `**Files Scanned:** ${result.scannedFiles}`,
+        `**Risk Level:** ${result.riskLevel==="safe"?"NO MATCHES":result.riskLevel.toUpperCase()}`,
+        `**Pattern score:** ${result.status === "empty" ? "unavailable" : result.riskScore + "/100"}`,
+        `**Coverage:** ${result.status}. Read ${result.scannedFiles} files, skipped ${result.skippedFiles} files and ${result.skippedDirectories} folders.`,
         ``,
         result.summary,
       ];
@@ -97,7 +97,7 @@ server.registerTool(
       configDir: z
         .string()
         .optional()
-        .describe("Optional path to the config directory. Defaults to ~/.claude"),
+        .describe("Optional path to the config directory. Defaults to ~/.openclaw"),
     }),
   },
   async ({ configDir }: { configDir?: string }) => {
@@ -108,19 +108,19 @@ server.registerTool(
       const lines: string[] = [
         `## Security Configuration`,
         ``,
-        `**Score:** ${score.score}/100 (Grade: ${score.grade})`,
+        `**OpenClaw configuration score:** ${score.score}/100 (Grade: ${score.grade})`,
         ``,
-        `### Permissions (BoltClaw)`,
+        `### Advisory preferences (BoltClaw only, not enforced)`,
         `- Shell: ${config.boltclaw.security.shell}`,
         `- Filesystem: ${config.boltclaw.security.filesystem}`,
         `- Browser: ${config.boltclaw.security.browser}`,
         `- Network: ${config.boltclaw.security.network}`,
         ``,
-        `### Agent Settings`,
+        `### OpenClaw settings on disk`,
         `- Sandbox: ${config.openclaw.agents?.defaults?.sandbox?.mode ?? "not set"}`,
         `- Gateway bind: ${config.openclaw.gateway?.bind ?? "not set"}`,
         `- Gateway mode: ${config.openclaw.gateway?.mode ?? "not set"}`,
-        `- Bundled skills: ${config.openclaw.skills?.allowBundled?.length ? config.openclaw.skills.allowBundled.join(", ") : "none"}`,
+        `- Bundled skills: ${config.openclaw.skills?.allowBundled?.join(", ") ?? "unspecified"}`,
       ];
 
       if (config.boltclaw.messaging.allowlist.length > 0) {
@@ -155,18 +155,18 @@ server.registerTool(
   {
     title: "Set Security Config",
     description:
-      "Update specific security settings in the BoltClaw agent configuration. " +
+      "Update OpenClaw sandbox or gateway settings. Shell, filesystem, browser and network preferences are advisory only. " +
       "Automatically backs up the current config before writing. " +
       "Returns the updated security score.",
     inputSchema: z.object({
       configDir: z
         .string()
         .optional()
-        .describe("Optional path to the config directory. Defaults to ~/.claude"),
-      shell: z.enum(["deny", "ask", "allow"]).optional().describe("Shell access level"),
-      filesystem: z.enum(["deny", "ask", "allow"]).optional().describe("Filesystem access level"),
-      browser: z.enum(["deny", "ask", "allow"]).optional().describe("Browser access level"),
-      network: z.enum(["deny", "ask", "allow"]).optional().describe("Network access level"),
+        .describe("Optional path to the config directory. Defaults to ~/.openclaw"),
+      shell: z.enum(["deny", "ask", "allow"]).optional().describe("Shell preference (advisory only)"),
+      filesystem: z.enum(["deny", "ask", "allow"]).optional().describe("Filesystem preference (advisory only)"),
+      browser: z.enum(["deny", "ask", "allow"]).optional().describe("Browser preference (advisory only)"),
+      network: z.enum(["deny", "ask", "allow"]).optional().describe("Network preference (advisory only)"),
       sandboxMode: z.enum(["off", "non-main", "all"]).optional().describe("Agent sandbox mode"),
       gatewayBind: z.enum(["auto", "lan", "loopback", "custom", "tailnet"]).optional().describe("Gateway bind address"),
     }),
@@ -192,13 +192,13 @@ server.registerTool(
         else config.openclaw.gateway.bind = gatewayBind;
       }
 
-      await writeConfig(config, configDir);
-      const score = scoreConfig(config);
+      const saved = await writeConfig(config, configDir);
+      const score = scoreConfig(saved);
 
       return {
         content: [{
           type: "text",
-          text: `Configuration updated successfully.\n\n**New Score:** ${score.score}/100 (Grade: ${score.grade})\n\nA backup was created automatically before the change.`,
+          text: `Configuration updated successfully.\n\n**New configuration score:** ${score.score}/100 (Grade: ${score.grade})\n\nExisting files were backed up. Sidecar preferences are advisory only.`,
         }],
       };
     } catch (err) {
@@ -218,8 +218,8 @@ server.registerTool(
     title: "Apply Security Profile",
     description:
       "Apply a pre-built security profile to the agent configuration. " +
-      "Available profiles: lockdown (maximum security), balanced (sensible defaults), " +
-      "developer (permissive for dev work), migrate (minimal config for platform migration). " +
+      "Available presets: lockdown, balanced, " +
+      "developer, migrate. Preferences in the BoltClaw sidecar are advisory. " +
       "Automatically backs up current config before applying.",
     inputSchema: z.object({
       profile: z
@@ -228,7 +228,7 @@ server.registerTool(
       configDir: z
         .string()
         .optional()
-        .describe("Optional path to the config directory. Defaults to ~/.claude"),
+        .describe("Optional path to the config directory. Defaults to ~/.openclaw"),
     }),
   },
   async ({ profile, configDir }: { profile: string; configDir?: string }) => {
@@ -241,8 +241,8 @@ server.registerTool(
         };
       }
 
-      await writeConfig(selected.config, configDir);
-      const score = scoreConfig(selected.config);
+      const saved = await writeConfig(selected.config, configDir);
+      const score = scoreConfig(saved);
 
       return {
         content: [{
@@ -252,10 +252,10 @@ server.registerTool(
             ``,
             selected.description,
             ``,
-            `**Risk Level:** ${selected.riskLevel}`,
-            `**New Score:** ${score.score}/100 (Grade: ${score.grade})`,
+            `BoltClaw preferences are advisory. Verify runtime behaviour separately.`,
+            `**New configuration score:** ${score.score}/100 (Grade: ${score.grade})`,
             ``,
-            `A backup of your previous config was created automatically.`,
+            `Existing files were backed up before applying the profile.`,
           ].join("\n"),
         }],
       };
@@ -281,7 +281,7 @@ server.registerTool(
       configDir: z
         .string()
         .optional()
-        .describe("Optional path to the config directory. Defaults to ~/.claude"),
+        .describe("Optional path to the config directory. Defaults to ~/.openclaw"),
     }),
   },
   async ({ configDir }: { configDir?: string }) => {
@@ -328,7 +328,7 @@ server.registerTool(
       configDir: z
         .string()
         .optional()
-        .describe("Optional path to the config directory. Defaults to ~/.claude"),
+        .describe("Optional path to the config directory. Defaults to ~/.openclaw"),
     }),
   },
   async ({ filename, configDir }: { filename: string; configDir?: string }) => {
@@ -399,7 +399,7 @@ server.registerTool(
       }
 
       const MAX_SKILLS = 50;
-      const results: Array<{ name: string; source: string; riskLevel: string; riskScore: number; matchCount: number; topFindings: string[] }> = [];
+      const results: Array<{ name: string; source: string; coverage: string; riskLevel: string; riskScore: number; matchCount: number; topFindings: string[] }> = [];
       let totalFound = 0;
       let totalScanned = 0;
 
@@ -421,7 +421,7 @@ server.registerTool(
               .filter((m, i, arr) => arr.findIndex(x => x.pattern.name === m.pattern.name) === i)
               .slice(0, 3)
               .map(m => `${m.pattern.name} [${m.pattern.severity}]`);
-            results.push({ name, source, riskLevel: result.riskLevel, riskScore: result.riskScore, matchCount: result.matches.length, topFindings });
+            results.push({ name, source, coverage: result.status, riskLevel: result.riskLevel, riskScore: result.riskScore, matchCount: result.matches.length, topFindings });
             totalScanned++;
           } catch {
             // skip unreadable skills
@@ -449,19 +449,19 @@ server.registerTool(
         `| Danger | ${danger.length} |`,
         `| Warning | ${warning.length} |`,
         `| Caution | ${caution.length} |`,
-        `| Safe | ${safe.length} |`,
+        `| No matches | ${safe.length} |`,
       ];
 
       if (danger.length > 0 || warning.length > 0) {
         lines.push(``, `### Skills Needing Attention`);
         for (const r of [...danger, ...warning]) {
-          lines.push(``, `**${r.name}** [${r.source}] — ${r.riskLevel.toUpperCase()} (${r.riskScore}/100)`);
+          lines.push(``, `**${r.name}** [${r.source}, ${r.coverage}] — ${r.riskLevel.toUpperCase()} (${r.riskScore}/100)`);
           if (r.topFindings.length > 0) lines.push(`- Findings: ${r.topFindings.join(", ")}`);
         }
       }
 
       if (caution.length > 0) {
-        lines.push(``, `### Caution`, caution.map(r => `- **${r.name}** [${r.source}] — ${r.riskScore}/100`).join("\n"));
+        lines.push(``, `### Caution`, caution.map(r => `- **${r.name}** [${r.source}, ${r.coverage}] — ${r.riskScore}/100`).join("\n"));
       }
 
       return { content: [{ type: "text", text: lines.join("\n") }] };
