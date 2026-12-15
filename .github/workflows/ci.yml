@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  workflow_call:
+    inputs:
+      archive:
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -16,6 +21,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ inputs.archive && '0' || '1' }}
+
+      - name: Require release tags to point to main history
+        if: inputs.archive && github.ref_type == 'tag'
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -36,3 +48,16 @@ jobs:
         env:
           BOLTCLAW_BROWSER: chrome
         run: npm test
+
+      - name: Check the npm package
+        run: |
+          npm pack --workspace packages/mcp-server --ignore-scripts --json \
+            --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+          node scripts/check-package.mjs "$RUNNER_TEMP/pack.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.archive
+        with:
+          name: mcp-server
+          path: ${{ runner.temp }}/boltclaw-*.tgz
+          if-no-files-found: error
